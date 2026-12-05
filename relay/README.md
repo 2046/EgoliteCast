@@ -65,7 +65,6 @@ capture/.build/release/appcast-capture --pid <ego-pid> --session me --account me
 - 多会话：`/sessions` 返回 live 会话，`/s/<id>` 各自独立
 - 统计：视频上右键出本机菜单，选「统计信息」开浮层；采集侧每 2 秒经 DataChannel 发一条 `stats`
   （窗口、源尺寸、fps、编码 p50/p95、出帧/关键帧），与本机 `getStats()` 并排显示。
-  `⌘/Ctrl + 右键` 直接把右键转发给远端页面，不弹菜单。
 
 ## 还没做
 

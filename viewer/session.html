@@ -66,8 +66,6 @@
     color: inherit; font: inherit; text-align: left; cursor: pointer;
   }
   #menu button:hover { background: rgba(59,130,246,.25); }
-  #menu .sep { height: 1px; margin: 5px 6px; background: rgba(255,255,255,.08); }
-  #menu .hint { color: #9ca3af; font-size: 11px; }
 </style>
 </head>
 <body>
@@ -84,8 +82,6 @@
   <button data-act="stats">统计信息</button>
   <button data-act="fullscreen">全屏</button>
   <button data-act="reload">重新连接</button>
-  <div class="sep"></div>
-  <button data-act="remote-right">发送右键给远端<span class="hint">⌘/Ctrl+右键</span></button>
 </div>
 
 <script type="module">
@@ -145,14 +141,9 @@ video.addEventListener('pointerdown', (e) => {
   send({ type: 'pointer.click', x: p.x, y: p.y, button, count: 1 });
 });
 
-// 右键：开本地面板菜单；Ctrl/⌘ + 右键才转发给远端页面。
+// 右键：开本地面板菜单，不转发给远端页面。
 video.addEventListener('contextmenu', (e) => {
   e.preventDefault();
-  if (e.ctrlKey || e.metaKey) {
-    const p = normPoint(e.clientX, e.clientY);
-    if (p) send({ type: 'pointer.click', x: p.x, y: p.y, button: 'right', count: 1 });
-    return;
-  }
   openMenu(e.clientX, e.clientY);
 });
 
@@ -212,10 +203,7 @@ document.getElementById('closePanel').addEventListener('click', (e) => {
 
 // --- 右键菜单 ---
 
-let menuAt = null;
-
 function openMenu(x, y) {
-  menuAt = { x, y };
   const full = !!document.fullscreenElement;
   menu.querySelector('[data-act="fullscreen"]').firstChild.textContent = full ? '退出全屏' : '全屏';
   menu.hidden = false;
@@ -246,9 +234,6 @@ menu.addEventListener('click', (e) => {
     }
   } else if (act === 'reload') {
     location.reload();
-  } else if (act === 'remote-right' && menuAt) {
-    const p = normPoint(menuAt.x, menuAt.y);
-    if (p) send({ type: 'pointer.click', x: p.x, y: p.y, button: 'right', count: 1 });
   }
 });
 
