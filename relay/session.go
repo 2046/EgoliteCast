@@ -167,9 +167,7 @@ func (s *session) preview() ([]byte, error) {
 	if c == nil || c.closed.Load() {
 		return nil, fmt.Errorf("CDP 不可用")
 	}
-	raw, err := c.call("Page.captureScreenshot", map[string]any{
-		"format": "jpeg", "quality": 70,
-	}, 3*time.Second)
+	raw, err := c.call("Page.captureScreenshot", previewParams(c), 3*time.Second)
 	if err != nil {
 		return nil, err
 	}

@@ -381,6 +381,55 @@ type previewEntry struct {
 var spacePreviews sync.Map // spaceID -> *previewEntry
 
 // spacePreview 直连活动 tab 截图。只截视口，不传 captureBeyondViewport。
+// 卡片缩略图实际显示约 364 CSS px 宽（@2x 也就 ~728px），整屏 2x 原图（2376px）
+// 传过去是浪费：按视口裁一块并缩到 previewMaxWidth 宽。
+const previewMaxWidth = 768
+
+type previewViewport struct {
+	X, Y, W, H, DPR float64
+}
+
+func previewViewportOf(c *cdpClient) (previewViewport, error) {
+	raw, err := c.call("Runtime.evaluate", map[string]any{
+		"expression":    "JSON.stringify({x:scrollX,y:scrollY,w:innerWidth,h:innerHeight,dpr:devicePixelRatio})",
+		"returnByValue": true,
+	}, 3*time.Second)
+	if err != nil {
+		return previewViewport{}, err
+	}
+	var res struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return previewViewport{}, err
+	}
+	var v previewViewport
+	if err := json.Unmarshal([]byte(res.Result.Value), &v); err != nil {
+		return previewViewport{}, err
+	}
+	return v, nil
+}
+
+// previewParams 生成缩略图截图参数：按当前视口裁切并缩到 previewMaxWidth 宽。
+// 取不到视口信息时退回整屏截图，不影响可用性。
+func previewParams(c *cdpClient) map[string]any {
+	params := map[string]any{"format": "jpeg", "quality": 70}
+	vp, err := previewViewportOf(c)
+	if err != nil || vp.W <= 0 || vp.H <= 0 || vp.DPR <= 0 {
+		return params
+	}
+	scale := previewMaxWidth / (vp.W * vp.DPR)
+	if scale > 1 {
+		scale = 1
+	}
+	params["clip"] = map[string]any{
+		"x": vp.X, "y": vp.Y, "width": vp.W, "height": vp.H, "scale": scale,
+	}
+	return params
+}
+
 func spacePreview(reg *registry, id string) ([]byte, error) {
 	v, _ := spacePreviews.LoadOrStore(id, &previewEntry{})
 	entry := v.(*previewEntry)
@@ -399,7 +448,7 @@ func spacePreview(reg *registry, id string) ([]byte, error) {
 		return nil, err
 	}
 	defer c.close()
-	raw, err := c.call("Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 70}, 4*time.Second)
+	raw, err := c.call("Page.captureScreenshot", previewParams(c), 4*time.Second)
 	if err != nil {
 		return nil, err
 	}
