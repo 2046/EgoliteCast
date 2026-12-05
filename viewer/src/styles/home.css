@@ -1,4 +1,4 @@
-  /* 浅色主题：淡蓝灰渐变背景 + 一块大的圆角窗口容器 */
+  /* 浅色主题：淡蓝灰渐变背景 + 三列卡片网格 */
   :root { color-scheme: light; }
   html, body { margin: 0; min-height: 100%; }
   body {
@@ -9,33 +9,7 @@
     padding: 56px 40px 72px;
   }
 
-  .window {
-    max-width: 1180px; margin: 0 auto;
-    background: #f5f6f9;
-    border-radius: 24px;
-    box-shadow: 0 28px 70px rgba(15, 23, 42, .13), 0 2px 6px rgba(15, 23, 42, .05);
-    padding: 22px 34px 38px;
-  }
-
-  .chrome {
-    display: flex; align-items: center; justify-content: space-between;
-    margin-bottom: 30px;
-  }
-  .dots { display: flex; gap: 8px; }
-  .dots i {
-    width: 10px; height: 10px; border-radius: 50%; display: block;
-  }
-  .dots i:nth-child(1) { background: #ff5f57; }
-  .dots i:nth-child(2) { background: #febc2e; }
-  .dots i:nth-child(3) { background: #28c840; }
-
-  .count {
-    width: 30px; height: 30px; border-radius: 50%;
-    display: grid; place-items: center;
-    background: #fff; color: #475569;
-    font-size: 14px; font-weight: 600;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, .12);
-  }
+  .page { max-width: 1180px; margin: 0 auto; }
 
   /* 三列卡片网格；窄屏降两列 / 一列 */
   .grid {
@@ -44,7 +18,6 @@
   }
   @media (max-width: 900px) {
     body { padding: 32px 20px 48px; }
-    .window { padding: 18px 20px 26px; border-radius: 20px; }
     .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
   }
   @media (max-width: 560px) {

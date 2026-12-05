@@ -88,12 +88,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="window">
-    <div class="chrome">
-      <div class="dots"><i></i><i></i><i></i></div>
-      <div class="count">{{ spaces.length }}</div>
-    </div>
-
+  <div class="page">
     <div class="grid">
       <SpaceCard
         v-for="s in spaces"
