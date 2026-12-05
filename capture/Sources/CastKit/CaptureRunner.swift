@@ -257,6 +257,7 @@ final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private let forceKey: () -> Bool
     private(set) var framesIn = 0
     private var firstPTS: CMTime?
+    var onStreamStop: ((String) -> Void)?
 
     init(encoder: Encoder, forceKey: @escaping () -> Bool) {
         self.encoder = encoder
@@ -284,5 +285,6 @@ final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         FileHandle.standardError.write(Data("采集流停止：\(error.localizedDescription)\n".utf8))
+        onStreamStop?(error.localizedDescription)
     }
 }

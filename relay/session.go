@@ -251,9 +251,8 @@ func (s *session) handleInput(raw []byte) {
 	case "pointer.click":
 		x, y, ok := s.toCSS(ev.X, ev.Y, *m)
 		if !ok {
-			log.Printf("[%s] 点击被丢弃：归一化坐标 %.3f,%.3f 落在工具栏区域（cropTop=%d，采集 %dx%d）",
-				s.id, ev.X, ev.Y, s.cropTop.Load(), s.width.Load(), s.height.Load())
-			s.recordClick("丢弃（工具栏区域）")
+			log.Printf("[%s] 点击被丢弃：没有页面视口尺寸", s.id)
+			s.recordClick("丢弃（无视口尺寸）")
 			return
 		}
 		log.Printf("[%s] 点击 %.3f,%.3f → CSS %.1f,%.1f（button=%s）", s.id, ev.X, ev.Y, x, y, ev.Button)
@@ -394,9 +393,9 @@ func (s *session) broadcastStats() {
 	fps = float64(int(fps*10+0.5)) / 10
 
 	m := s.metrics.Load()
-	dpr := 0.0
+	dpr, viewportW, viewportH := 0.0, 0.0, 0.0
 	if m != nil {
-		dpr = m.DPR
+		dpr, viewportW, viewportH = m.DPR, m.CSSWidth, m.CSSHeight
 	}
 
 	last := s.lastAt.Load()
@@ -419,7 +418,7 @@ func (s *session) broadcastStats() {
 			"encodeP50": st.EncodeP50, "encodeP95": st.EncodeP95,
 		},
 		"input": map[string]any{
-			"cropTop": s.cropTop.Load(), "dpr": dpr,
+			"viewportW": viewportW, "viewportH": viewportH, "dpr": dpr,
 			"lastClick": lastClick, "lastClickAt": lastClickAt,
 		},
 	}
@@ -444,32 +443,20 @@ func (s *session) recordClick(text string) {
 	s.statsMu.Unlock()
 }
 
-// toCSS 把归一化窗口坐标换成页面 CSS 坐标。
-// 视频里包含浏览器 chrome，所以先把顶部那一段减掉。
+// toCSS 把归一化坐标换成页面 CSS 坐标。
+// 采集端已经把画面裁到页面内容区，所以直接乘视口尺寸；
+// 不用采集像素或 devicePixelRatio：输出可能被缩放过，那个比例不可靠。
 func (s *session) toCSS(nx, ny float64, m pageMetrics) (float64, float64, bool) {
-	w := s.width.Load()
-	ht := s.height.Load()
-	if w == 0 || ht == 0 || m.CSSWidth == 0 || m.CSSHeight == 0 {
+	if m.CSSWidth <= 0 || m.CSSHeight <= 0 {
 		return 0, 0, false
 	}
-	dpr := m.DPR
-	if dpr <= 0 {
-		dpr = float64(w) / m.CSSWidth
-	}
-
-	xPx := nx * float64(w)
-	yPx := ny * float64(ht)
-	top := float64(s.cropTop.Load())
-	if top > 0 && yPx < top {
-		return 0, 0, false
-	}
-	return xPx / dpr, (yPx - top) / dpr, true
+	return nx * m.CSSWidth, ny * m.CSSHeight, true
 }
 
 // --- 设备凭证（capability 模式） ---
 
 func (s *session) hasDevice(r *http.Request) bool {
-	cookie, err := r.Cookie("appcast_" + s.id)
+	cookie, err := r.Cookie("egolite_" + s.id)
 	if err != nil || cookie.Value == "" {
 		return false
 	}
@@ -493,7 +480,7 @@ func (s *session) consumeToken(w http.ResponseWriter, token string) bool {
 	s.devMu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
-		Name:     "appcast_" + s.id,
+		Name:     "egolite_" + s.id,
 		Value:    secret,
 		Path:     "/",
 		HttpOnly: true,

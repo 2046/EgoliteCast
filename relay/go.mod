@@ -1,4 +1,4 @@
-module appcast/relay
+module egolitecast/relay
 
 go 1.27.4
 

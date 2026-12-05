@@ -1,11 +1,30 @@
 import Foundation
 import ScreenCaptureKit
 
-enum PickError: Error, CustomStringConvertible {
+public struct WindowQuery {
+    public var pid: Int32?
+    public var bundleID: String?
+    public var title: String?
+
+    public init(pid: Int32? = nil, bundleID: String? = nil, title: String? = nil) {
+        self.pid = pid
+        self.bundleID = bundleID
+        self.title = title
+    }
+
+    public var isEmpty: Bool { pid == nil && bundleID == nil && title == nil }
+
+    public var description: String {
+        [pid.map { "pid=\($0)" }, bundleID.map { "bundle=\($0)" }, title.map { "title=\($0)" }]
+            .compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+public enum PickError: Error, CustomStringConvertible {
     case noMatch(String)
     case tooSmall
 
-    var description: String {
+    public var description: String {
         switch self {
         case .noMatch(let what): return "没有匹配的窗口：\(what)"
         case .tooSmall: return "匹配到的窗口太小，拒绝采集"
@@ -13,7 +32,7 @@ enum PickError: Error, CustomStringConvertible {
     }
 }
 
-func listWindows(_ content: SCShareableContent) {
+public func listWindows(_ content: SCShareableContent) {
     let windows = content.windows.sorted {
         let a = $0.owningApplication?.applicationName ?? ""
         let b = $1.owningApplication?.applicationName ?? ""
@@ -32,12 +51,12 @@ func listWindows(_ content: SCShareableContent) {
     print("共 \(windows.count) 个窗口")
 }
 
-func pickWindow(_ content: SCShareableContent, _ o: Options) throws -> SCWindow {
+func pickWindow(_ content: SCShareableContent, _ q: WindowQuery) throws -> SCWindow {
     var candidates = content.windows.filter { w in
         guard let app = w.owningApplication else { return false }
-        if let pid = o.pid, app.processID != pid { return false }
-        if let bid = o.bundleID, app.bundleIdentifier != bid { return false }
-        if let t = o.title {
+        if let pid = q.pid, app.processID != pid { return false }
+        if let bid = q.bundleID, app.bundleIdentifier != bid { return false }
+        if let t = q.title {
             let hay = "\(w.title ?? "") \(app.applicationName)"
             if hay.range(of: t, options: .caseInsensitive) == nil { return false }
         }
@@ -51,19 +70,10 @@ func pickWindow(_ content: SCShareableContent, _ o: Options) throws -> SCWindow 
     }
 
     guard let chosen = candidates.first else {
-        let what = [o.pid.map { "pid=\($0)" }, o.bundleID.map { "bundle=\($0)" }, o.title.map { "title=\($0)" }]
-            .compactMap { $0 }.joined(separator: " ")
-        throw PickError.noMatch(what)
-    }
-
-    if candidates.count > 1 {
-        print("匹配到 \(candidates.count) 个窗口，取最大的：")
-        for w in candidates.prefix(5) {
-            print("  \(w.windowID)  \(String(format: "%.0f×%.0f", w.frame.width, w.frame.height))  \(w.title ?? "")")
-        }
+        throw PickError.noMatch(q.description)
     }
     if !chosen.isOnScreen {
-        FileHandle.standardError.write(Data("警告：窗口不在屏上（最小化或在别的 Space），大概率采不到帧\n".utf8))
+        logStderr("警告：窗口不在屏上（最小化或在别的 Space），大概率采不到帧")
     }
     if chosen.frame.width < 64 || chosen.frame.height < 64 { throw PickError.tooSmall }
     return chosen

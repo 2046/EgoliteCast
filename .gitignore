@@ -7,7 +7,7 @@ build/
 dist/
 node_modules/
 .venv/
-relay/appcast-relay
+relay/egolite-relay
 *.xcuserstate
 *.xcworkspace/xcuserdata/
 DerivedData/

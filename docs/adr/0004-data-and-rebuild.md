@@ -11,10 +11,10 @@ MVP 的状态散落在运行目录里，靠两个终端手工启动，换机等�
 
 ## 决策
 
-1. 所有可变状态集中在一个根下，默认 `APPCAST_HOME=~/AppCast`，可配置：
+1. 所有可变状态集中在一个根下，默认 `EGOLITECAST_HOME=~/EgoliteCast`，可配置：
 
    ```
-   ~/AppCast/
+   ~/EgoliteCast/
    ├── data/
    │   ├── profiles/<account>/     # Ego 的 user-data-dir，一个账户一个
    │   ├── state/sessions.json     # 会话注册表

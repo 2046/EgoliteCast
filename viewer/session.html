@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>AppCast</title>
+<title>EgoliteCast</title>
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; background: #111; overscroll-behavior: none; }
@@ -328,7 +328,7 @@ async function renderPanel() {
   parts.push(section('输入'));
   parts.push(row('通道', `${dc ? dc.readyState : 'none'} · 已发 ${seq}`, dc && dc.readyState !== 'open'));
   parts.push(row('最近点击', inp.lastClick ? `${inp.lastClick} (${inp.lastClickAt})` : '—'));
-  parts.push(row('映射', inp.cropTop != null ? `cropTop ${inp.cropTop}px · DPR ${num(inp.dpr, 1)}` : '—'));
+  parts.push(row('视口', inp.viewportW ? `${num(inp.viewportW)}×${num(inp.viewportH)} · DPR ${num(inp.dpr, 1)}` : '—'));
 
   rows.innerHTML = parts.join('');
 }
@@ -389,7 +389,7 @@ async function start() {
 }
 
 // 给测试和自动化用。
-window.__appcast = {
+window.__egolite = {
   state: () => ({
     session: sid,
     connection: video.srcObject ? 'stream' : 'none',

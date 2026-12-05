@@ -7,21 +7,21 @@
 ## 1. 装 App 并授权
 
 ```sh
-rsync -a --exclude .git ./ mini:AppCast-src/
-ssh mini 'cd AppCast-src && zsh scripts/install.sh'   # 待实现
+rsync -a --exclude .git ./ mini:EgoliteCast-src/
+ssh mini 'cd EgoliteCast-src && zsh scripts/install.sh'   # 待实现
 ```
 
 然后在 **图形界面** 里：
 
-- 系统设置 → 隐私与安全性 → 屏幕录制 → 勾选 AppCast
-- 系统设置 → 隐私与安全性 → 辅助功能 → 勾选 AppCast
+- 系统设置 → 隐私与安全性 → 屏幕录制 → 勾选 EgoliteCast
+- 系统设置 → 隐私与安全性 → 辅助功能 → 勾选 EgoliteCast
 
 两项都必须人工点。纯 SSH 下做不了。
 
 ## 2. 恢复状态
 
 ```sh
-rsync -a ~/AppCast/data/ mini:AppCast/data/
+rsync -a ~/EgoliteCast/data/ mini:EgoliteCast/data/
 ```
 
 `data/` 里真正值钱的是 `profiles/`——已经登录过的浏览器状态。其余可重建。
@@ -31,13 +31,13 @@ rsync -a ~/AppCast/data/ mini:AppCast/data/
 App 登录后自启（LaunchAgent），或手动：
 
 ```sh
-ssh mini 'open -a AppCast'
+ssh mini 'open -a EgoliteCast'
 ```
 
 ## 4. 验收
 
 ```sh
-ssh mini 'cd AppCast-src && make doctor'
+ssh mini 'cd EgoliteCast-src && make doctor'
 ```
 
 - `make doctor` 全绿（GUI 会话、工具链、数据目录）

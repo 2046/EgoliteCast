@@ -20,9 +20,11 @@ struct Options {
     var session = "s1"
     var account = ""
     var metricsPath: String?
+    var cdpURL: URL?
+    var fullWindow = false
 
     static let usage = """
-    用法: appcast-capture [选项]
+    用法: egolite-capture [选项]
 
     选择窗口（至少一个）：
       --pid <n>              目标进程 PID
@@ -41,6 +43,11 @@ struct Options {
       --session <id>         会话 id，relay 据此分发；默认 s1
       --account <name>       账户标识，随 hello 一起上报
       --metrics <path>       把结果 JSON 同时写到该路径
+
+    内容区：
+      --cdp <url>            Ego/Chrome 的调试地址，例如 http://127.0.0.1:9333
+                             给了就只采页面内容区，裁掉浏览器工具栏
+      --full-window          即使给了 --cdp 也采整窗
     """
 
     static func parse(_ argv: [String]) throws -> Options {
@@ -91,6 +98,14 @@ struct Options {
                 o.account = try next("--account")
             case "--metrics":
                 o.metricsPath = try next("--metrics")
+            case "--cdp":
+                let v = try next("--cdp")
+                guard let u = URL(string: v), u.scheme != nil else {
+                    throw UsageError(message: "--cdp 需要 http://host:port")
+                }
+                o.cdpURL = u
+            case "--full-window":
+                o.fullWindow = true
             case "-h", "--help":
                 print(usage)
                 exit(0)

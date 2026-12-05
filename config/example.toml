@@ -1,5 +1,5 @@
-# AppCast host 配置示例
-# 真实配置放在 APPCAST_HOME/config.toml，不放仓库里。
+# EgoliteCast host 配置示例
+# 真实配置放在 EGOLITECAST_HOME/config.toml，不放仓库里。
 
 [host]
 # auto：按 tailnet / 内网自动选网卡；也可以写死一个地址

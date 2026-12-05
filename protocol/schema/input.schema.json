@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://appcast.local/schema/input.schema.json",
+  "$id": "https://egolitecast.local/schema/input.schema.json",
   "title": "ViewerInput",
   "description": "观众端发往 relay 的输入与接管事件。坐标归一化到 [0,1]，与会话分辨率解耦。",
   "type": "object",

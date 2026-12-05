@@ -9,24 +9,24 @@ Go + pion。已可运行：**多会话、单向视频 + CDP 输入**。还没有
 
 ```sh
 cd relay
-go build -o appcast-relay .
+go build -o egolite-relay .
 
 # 会话配置，3 秒轮询 mtime，改完自动生效
-cat > /tmp/appcast-sessions.json <<'EOF'
+cat > /tmp/egolite-sessions.json <<'EOF'
 [ { "id": "me", "account": "me", "cdp": "http://127.0.0.1:9333" } ]
 EOF
 
-./appcast-relay -listen 127.0.0.1:8787 -web ../viewer \
+./egolite-relay -listen 127.0.0.1:8787 -web ../viewer \
   -authn capability \
-  -sessions /tmp/appcast-sessions.json \
-  -socket /tmp/appcast-capture.sock
+  -sessions /tmp/egolite-sessions.json \
+  -socket /tmp/egolite-capture.sock
 ```
 
 另一个终端：
 
 ```sh
-capture/.build/release/appcast-capture --pid <ego-pid> --session me --account me \
-  --seconds 300 --socket /tmp/appcast-capture.sock
+capture/.build/release/egolite-capture --pid <ego-pid> --session me --account me \
+  --seconds 300 --socket /tmp/egolite-capture.sock
 ```
 
 浏览器打开 `http://127.0.0.1:8787/` 看会话列表，点进去是 `/s/me`。

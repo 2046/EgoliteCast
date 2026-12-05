@@ -35,7 +35,7 @@
 ## 实现状态（2026-12-05）
 
 - `whois`：来源 IP → `tailscale whois --json`，结果缓存 60 秒，与会话 `owner` 比对。
-- `capability`：`/s/<id>?t=<token>` 换 `appcast_<id>` cookie（HttpOnly、Path=/、SameSite=Lax、一年）。
+- `capability`：`/s/<id>?t=<token>` 换 `egolite_<id>` cookie（HttpOnly、Path=/、SameSite=Lax、一年）。
   token 来自会话配置；未配置时启动生成并写日志。
 - `/sessions`、`/s/<id>`、`/offer` 三处都校验；未配对设备看到的是空列表。
 - 设备凭证只在内存里，重启后需要重新配对。持久化到 `data/devices.json` 还没做（见 0004）。

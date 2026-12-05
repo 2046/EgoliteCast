@@ -34,11 +34,11 @@ if [ ! -t 0 ]; then :; fi
 
 echo
 echo "数据目录"
-home=${APPCAST_HOME:-$HOME/AppCast}
+home=${EGOLITECAST_HOME:-$HOME/EgoliteCast}
 if [ -d "$home" ]; then
-	echo "  ok    APPCAST_HOME=$home"
+	echo "  ok    EGOLITECAST_HOME=$home"
 else
-	echo "  --    APPCAST_HOME=$home 还不存在（首次安装时创建）"
+	echo "  --    EGOLITECAST_HOME=$home 还不存在（首次安装时创建）"
 fi
 
 exit $missing

@@ -1,4 +1,4 @@
-# AppCast
+# EgoliteCast
 
 把 agent 正在操作的浏览器（或任意窗口）投给一个人，接管一步，再交还。
 
@@ -9,7 +9,7 @@
   ScreenCaptureKit 和辅助功能授权都需要 GUI 会话，纯 SSH 起不来。
 - **公司公用 Mini**：公司项目，部署未配置。agent 不部署、不连过去改东西。
 
-同步仍然用 `rsync`，但目标不是 `docker compose`，是 `~/AppCast` 目录 + LaunchAgent。
+同步仍然用 `rsync`，但目标不是 `docker compose`，是 `~/EgoliteCast` 目录 + LaunchAgent。
 
 ## 开发环境
 
@@ -18,7 +18,7 @@
 ## 运行约束
 
 - 权限（屏幕录制、辅助功能）只在安装时由人在图形界面里授予，不做运行时自动恢复。
-- 机器可替换。除 `APPCAST_HOME`（默认 `~/AppCast`）之外，任何东西都必须能从仓库 + 一次安装重造。
+- 机器可替换。除 `EGOLITECAST_HOME`（默认 `~/EgoliteCast`）之外，任何东西都必须能从仓库 + 一次安装重造。
 - 仓库里不存状态：不存 `data/`、不存 `.app`、不存日志。
 
 ## 命令入口
@@ -26,6 +26,9 @@
 ```sh
 make doctor    # 工具链 + GUI 会话检查
 make check     # schema 校验
+make bundle    # 组装 dist/EgoliteCast.app（菜单栏程序 + relay + viewer）
+make run       # 打开 dist/EgoliteCast.app
+make install   # 装到 ~/Applications 并挂 LaunchAgent
 make protocol  # 从 protocol/schema 生成各端类型（待实现）
 ```
 

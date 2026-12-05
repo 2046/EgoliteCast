@@ -1,0 +1,138 @@
+import Foundation
+import Darwin
+import CastKit
+
+/// 一路会话：找到目标窗口 → 起采集 → 断了就重来。
+final class SessionRunner {
+    let config: SessionConfig
+    private let socketPath: String
+    private let defaultBundleID: String
+    private var engine: CaptureEngine?
+    private var task: Task<Void, Never>?
+    private var streamFailed = false
+
+    private(set) var status = "等待 Ego"
+    private(set) var snapshot: CaptureSnapshot?
+    var onUpdate: (() -> Void)?
+
+    init(config: SessionConfig, socketPath: String, defaultBundleID: String) {
+        self.config = config
+        self.socketPath = socketPath
+        self.defaultBundleID = defaultBundleID
+    }
+
+    func start() {
+        guard task == nil else { return }
+        task = Task { [weak self] in await self?.loop() }
+    }
+
+    func restart() {
+        task?.cancel()
+        task = nil
+        let old = engine
+        engine = nil
+        Task { [weak self] in
+            await old?.stop()
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            self?.start()
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        let old = engine
+        engine = nil
+        Task { await old?.stop() }
+    }
+
+    private func loop() async {
+        while !Task.isCancelled {
+            streamFailed = false
+            let (query, pid) = target()
+            var cfg = CaptureConfig()
+            cfg.query = query
+            cfg.socketPath = socketPath
+            cfg.session = config.id
+            cfg.account = config.account
+            cfg.cdpURL = config.cdp.flatMap(URL.init(string:))
+            cfg.contentOnly = cfg.cdpURL != nil
+
+            let engine = CaptureEngine(config: cfg)
+            engine.onSnapshot = { [weak self] s in
+                guard let self else { return }
+                self.snapshot = s
+                self.setStatus("采集中 · \(s.app) \(s.width)×\(s.height)")
+            }
+            engine.onStreamStop = { [weak self] msg in
+                self?.streamFailed = true
+                self?.setStatus("采集中断：\(msg)")
+            }
+
+            do {
+                try await engine.start()
+                self.engine = engine
+                setStatus("采集中")
+                while !Task.isCancelled && !streamFailed && isAlive(pid) {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+                await engine.stop()
+                self.engine = nil
+            } catch {
+                self.engine = nil
+                setStatus("等待目标窗口（\(short(error))）")
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+
+    /// 优先用 CDP 端口对应的进程 pid；找不到就按 bundle id 选窗口。
+    private func target() -> (WindowQuery, Int32?) {
+        if let p = config.pid {
+            return (WindowQuery(pid: p), p)
+        }
+        if let cdp = config.cdp, let port = URL(string: cdp)?.port, let p = pidForPort(port) {
+            return (WindowQuery(pid: p), p)
+        }
+        return (WindowQuery(bundleID: config.bundleID ?? defaultBundleID), nil)
+    }
+
+    private func pidForPort(_ port: Int) -> Int32? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        p.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+        } catch {
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self)
+        for line in text.split(separator: "\n") {
+            if let pid = Int32(line.trimmingCharacters(in: .whitespaces)) { return pid }
+        }
+        return nil
+    }
+
+    private func isAlive(_ pid: Int32?) -> Bool {
+        guard let pid else { return true }
+        return kill(pid, 0) == 0
+    }
+
+    private func short(_ error: Error) -> String {
+        let text = "\(error)"
+        return text.count > 60 ? String(text.prefix(60)) + "…" : text
+    }
+
+    private func setStatus(_ text: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.status = text
+            self.onUpdate?()
+        }
+    }
+}

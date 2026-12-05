@@ -1,15 +1,44 @@
 SCHEMAS := $(wildcard protocol/schema/*.json)
+BUNDLE := dist/EgoliteCast.app
 
-.PHONY: doctor check protocol capture capture-list relay
+.PHONY: doctor check protocol capture capture-list relay app bundle run install
 
 relay:
-	@cd relay && go build -o appcast-relay .
+	@cd relay && go build -o egolite-relay .
 
 capture:
 	@cd capture && swift build -c release
 
 capture-list: capture
-	@capture/.build/release/appcast-capture --list
+	@capture/.build/release/egolite-capture --list
+
+app:
+	@cd app && swift build -c release
+
+# 组装可双击的 .app：菜单栏程序 + relay + viewer，ad-hoc 签名。
+bundle: relay capture app
+	@rm -rf $(BUNDLE)
+	@mkdir -p $(BUNDLE)/Contents/MacOS $(BUNDLE)/Contents/Resources
+	@cp app/.build/release/EgoliteCast $(BUNDLE)/Contents/MacOS/EgoliteCast
+	@cp relay/egolite-relay $(BUNDLE)/Contents/Resources/egolite-relay
+	@cp -R viewer $(BUNDLE)/Contents/Resources/viewer
+	@cp app/Info.plist $(BUNDLE)/Contents/Info.plist
+	@codesign --force --deep --sign - $(BUNDLE) 2>/dev/null
+	@echo "打包完成: $(BUNDLE)"
+
+run: bundle
+	@open $(BUNDLE)
+
+# 装到 ~/Applications 并挂 LaunchAgent（登录自启）。
+install: bundle
+	@mkdir -p "$$HOME/Applications"
+	@rm -rf "$$HOME/Applications/EgoliteCast.app"
+	@cp -R $(BUNDLE) "$$HOME/Applications/EgoliteCast.app"
+	@mkdir -p "$$HOME/Library/LaunchAgents"
+	@sed "s|__HOME__|$$HOME|g" packaging/com.egolitecast.host.plist > "$$HOME/Library/LaunchAgents/com.egolitecast.host.plist"
+	@launchctl unload "$$HOME/Library/LaunchAgents/com.egolitecast.host.plist" 2>/dev/null || true
+	@launchctl load "$$HOME/Library/LaunchAgents/com.egolitecast.host.plist"
+	@echo "已安装到 ~/Applications/EgoliteCast.app 并加载 LaunchAgent"
 
 
 doctor:

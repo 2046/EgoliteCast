@@ -205,7 +205,7 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 			return
 		}
 		track, err := webrtc.NewTrackLocalStaticSample(
-			webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "video", "appcast")
+			webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "video", "egolite")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -383,7 +383,7 @@ func serveCapture(path string, reg *registry) error {
 }
 
 func main() {
-	socketPath := flag.String("socket", "/tmp/appcast-capture.sock", "采集进程连接的 Unix socket")
+	socketPath := flag.String("socket", "/tmp/egolite-capture.sock", "采集进程连接的 Unix socket")
 	listen := flag.String("listen", "127.0.0.1:8787", "HTTP 监听地址")
 	webDir := flag.String("web", "../viewer", "观众端页面目录")
 	configPath := flag.String("sessions", "", "会话配置文件（JSON 数组），热加载")
@@ -445,7 +445,7 @@ func main() {
 		http.ServeFile(w, r, filepath.Join(*webDir, "index.html"))
 	})
 
-	log.Printf("AppCast relay 监听 %s，页面 %s", *listen, filepath.Clean(*webDir))
+	log.Printf("EgoliteCast relay 监听 %s，页面 %s", *listen, filepath.Clean(*webDir))
 	if err := http.ListenAndServe(*listen, mux); err != nil {
 		log.Fatal(err)
 	}
