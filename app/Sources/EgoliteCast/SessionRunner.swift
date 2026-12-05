@@ -57,11 +57,11 @@ final class SessionRunner {
     }
 
     func stop() {
+        // 只取消 task；engine.stop() 由 loop 退出时统一做。
+        // 两处同时 stop 同一路 SCStream 会触发 libdispatch 崩溃（已踩过）。
         task?.cancel()
         task = nil
-        let old = engine
         engine = nil
-        Task { await old?.stop() }
     }
 
     private func loop() async {

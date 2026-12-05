@@ -68,6 +68,8 @@ public final class CaptureEngine {
     private var statsTimer: DispatchSourceTimer?
     private let latLock = NSLock()
     private var latencies: [Double] = []
+    private let stopLock = NSLock()
+    private var stopped = false
     private var startDate = Date()
     private var chromePt: CGFloat = 0
 
@@ -195,14 +197,26 @@ public final class CaptureEngine {
     }
 
     public func stop() async {
-        statsTimer?.cancel()
+        // 可能被 loop 和 SessionRunner.stop 同时调用；SCStream 只能 stop 一次，
+        // 重复 stop 会触发 libdispatch 的 "Resurrection of an object" 崩溃。
+        stopLock.lock()
+        if stopped {
+            stopLock.unlock()
+            return
+        }
+        stopped = true
+        let streamToStop = stream
+        let timerToCancel = statsTimer
+        stream = nil
         statsTimer = nil
-        if let stream {
-            try? await stream.stopCapture()
+        stopLock.unlock()
+
+        timerToCancel?.cancel()
+        if let streamToStop {
+            try? await streamToStop.stopCapture()
         }
         encoder?.finish()
         sink?.close()
-        stream = nil
         encoder = nil
         sink = nil
         runner = nil
