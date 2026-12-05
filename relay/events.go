@@ -210,6 +210,11 @@ func (h *previewHub) poll(reg *registry) {
 
 	var wg sync.WaitGroup
 	for _, card := range cards {
+		// 正在投屏的 Space 不截预览：观看端看的是视频流，卡片预览被浮层盖住；
+		// 而 CDP 截图和 ScreenCaptureKit 抢同一个窗口，会让视频每 3 秒闪一下。
+		if s := reg.get(card.ID); s != nil && s.capture.Load() {
+			continue
+		}
 		wg.Add(1)
 		go func(card spaceCard) {
 			defer wg.Done()
