@@ -1,12 +1,32 @@
-  /* 浅色主题：淡蓝灰渐变背景 + 三列卡片网格 */
-  :root { color-scheme: light; }
-  html, body { margin: 0; min-height: 100%; }
+  /* 浅色主题：浅底 + 底部一团模糊的蓝色光晕，卡片网格铺在上面 */
+  :root {
+    color-scheme: light;
+    --blue-5: #e9f0fb;
+    --blue-10: #d6e3f6;
+  }
+  html { min-height: 100%; background: #f1f5fb; }
   body {
+    margin: 0; min-height: 100%;
     font: 15px/1.5 -apple-system, system-ui, sans-serif;
     color: #1f2937;
-    background: linear-gradient(160deg, #eef2f7 0%, #e4ebf4 55%, #dfe7f2 100%);
-    background-attachment: fixed;
+    background: transparent;
     padding: 56px 40px 72px;
+    overflow-x: hidden;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    pointer-events: none;
+    corner-shape: round;
+    background: linear-gradient(0deg, var(--blue-10) 58%, var(--blue-5) 76%);
+    filter: blur(35px);
+    border-radius: 50%;
+    width: 130%;
+    height: 100%;
+    bottom: -20%;
+    left: 50%;
+    transform: translate(-50%);
   }
 
   .page { max-width: 1180px; margin: 0 auto; }
