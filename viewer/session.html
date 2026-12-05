@@ -98,6 +98,8 @@ let pc = null;
 let dc = null;
 let seq = 0;
 let composing = false;
+/// compositionend 刚提交的那段文字，用来挡住浏览器随后可能补发的重复 input。
+const lastCommit = { text: '', at: 0 };
 let lastMove = 0;
 let hostStats = null;
 let panelOpen = false;
@@ -168,6 +170,9 @@ const KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'Delete',
   'PageUp', 'PageDown']);
 
 ime.addEventListener('keydown', (e) => {
+  // 组合过程中（拼音还没上屏）的 Backspace / Enter / Esc 都是给输入法用的，
+  // 不能转发到远端：否则会删掉远端的字、或让远端表单提前提交。
+  if (e.isComposing || composing) return;
   if (!KEYS.has(e.key)) return;
   e.preventDefault();
   send({ type: 'key', key: e.key, action: 'press' });
@@ -176,7 +181,12 @@ ime.addEventListener('keydown', (e) => {
 ime.addEventListener('compositionstart', () => { composing = true; });
 ime.addEventListener('compositionend', (e) => {
   composing = false;
-  if (e.data) send({ type: 'text.insert', text: e.data, commit: true });
+  const text = e.data || '';
+  if (text) {
+    send({ type: 'text.insert', text, commit: true });
+    lastCommit.text = text;
+    lastCommit.at = performance.now();
+  }
   ime.value = '';
 });
 
@@ -184,8 +194,11 @@ ime.addEventListener('input', (e) => {
   if (composing || e.isComposing) return;
   const value = ime.value;
   if (!value) return;
-  send({ type: 'text.insert', text: value, commit: true });
   ime.value = '';
+  // compositionend 之后（Safari 尤其）浏览器可能再补一次 input，内容与刚提交的一致，
+  // 直接丢掉；给 150ms 窗口是为了不误伤紧接着的、真的相同的输入。
+  if (value === lastCommit.text && performance.now() - lastCommit.at < 150) return;
+  send({ type: 'text.insert', text: value, commit: true });
 });
 
 // --- 统计面板 ---
