@@ -62,6 +62,9 @@ final class SocketSink: FrameSink {
     private let lock = NSLock()
     private var seq: Int64 = 0
     private var forceKeyPending = false
+    private var broken = false
+    /// relay 重启或断开时回调，让上层重建整条采集。
+    var onBroken: (() -> Void)?
     private(set) var bytes = 0
     private(set) var frames = 0
     private(set) var keyframes = 0
@@ -228,7 +231,15 @@ final class SocketSink: FrameSink {
             bytes += out.count
             frames += 1
             if key { keyframes += 1 }
+        } else {
+            reportBroken()
         }
+    }
+
+    private func reportBroken() {
+        guard !broken else { return }
+        broken = true
+        onBroken?()
     }
 
     func close() {
@@ -245,9 +256,9 @@ enum SocketError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
-        case .make(let e): return "无法创建 socket：\(String(cString: strerror(e)))"
-        case .connect(let e, let p): return "无法连接 relay（\(p)）：\(String(cString: strerror(e)))"
-        case .pathTooLong: return "socket 路径过长"
+        case .make(let e): return "Cannot create socket: \(String(cString: strerror(e)))"
+        case .connect(let e, let p): return "Cannot connect to relay (\(p)): \(String(cString: strerror(e)))"
+        case .pathTooLong: return "socket path is too long"
         }
     }
 }
@@ -284,7 +295,7 @@ final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        FileHandle.standardError.write(Data("采集流停止：\(error.localizedDescription)\n".utf8))
+        FileHandle.standardError.write(Data("Capture stream stopped: \(error.localizedDescription)\n".utf8))
         onStreamStop?(error.localizedDescription)
     }
 }

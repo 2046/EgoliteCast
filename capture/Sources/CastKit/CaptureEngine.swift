@@ -50,8 +50,8 @@ public enum CaptureError: Error, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .noPermission: return "没有屏幕录制权限"
-        case .noSink: return "没有配置输出（socket 或文件）"
+        case .noPermission: return "Screen recording permission not granted"
+        case .noSink: return "No output configured (socket or file)"
         }
     }
 }
@@ -102,7 +102,7 @@ public final class CaptureEngine {
                     chrome = c
                 }
             } catch {
-                report("内容区裁剪失败，回退到整窗：\(error)")
+                report("Content crop unavailable; capturing the whole window: \(error)")
             }
         }
         chromePt = chrome
@@ -130,6 +130,9 @@ public final class CaptureEngine {
             sink = try FileSink(url: URL(fileURLWithPath: path))
         }
         self.sink = sink
+        (sink as? SocketSink)?.onBroken = { [weak self] in
+            self?.onStreamStop?("relay 连接断开")
+        }
 
         let encoder = Encoder(
             width: w, height: h, fps: config.fps, bitrate: config.bitrate,
@@ -179,9 +182,9 @@ public final class CaptureEngine {
         snapshot.started = Date()
         startDate = Date()
 
-        report("采集 \(snapshot.app) pid=\(snapshot.pid) win=\(snapshot.windowID) "
+        report("Capturing \(snapshot.app) pid=\(snapshot.pid) win=\(snapshot.windowID) "
                + "\(Int(frame.width))×\(Int(frame.height))pt"
-               + (chrome > 0 ? "，裁掉顶部 \(Int(chrome))pt" : "")
+               + (chrome > 0 ? ", cropped \(Int(chrome))pt of chrome" : "")
                + " → \(w)×\(h)px @\(config.fps)fps")
 
         startStatsTimer()

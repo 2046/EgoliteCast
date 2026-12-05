@@ -14,10 +14,10 @@ enum CDPLiteError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
-        case .badURL(let s): return "CDP 地址无效：\(s)"
-        case .list(let s): return "读取 target 列表失败：\(s)"
-        case .noTarget: return "CDP 没有可用的 page target"
-        case .evaluate(let s): return "取视口尺寸失败：\(s)"
+        case .badURL(let s): return "Invalid CDP address: \(s)"
+        case .list(let s): return "Cannot read target list: \(s)"
+        case .noTarget: return "No page target available in CDP"
+        case .evaluate(let s): return "Cannot read viewport size: \(s)"
         }
     }
 }
@@ -72,7 +72,7 @@ func fetchViewport(cdp base: URL, timeout: TimeInterval = 3) async throws -> Vie
     switch message {
     case .string(let s): text = s
     case .data(let d): text = String(decoding: d, as: UTF8.self)
-    @unknown default: throw CDPLiteError.evaluate("未知消息类型")
+    @unknown default: throw CDPLiteError.evaluate("Unexpected message type")
     }
 
     guard let obj = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],

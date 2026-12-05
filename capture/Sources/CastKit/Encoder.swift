@@ -7,7 +7,7 @@ enum EncoderError: Error, CustomStringConvertible {
     case create(OSStatus)
     var description: String {
         switch self {
-        case .create(let s): return "无法创建 H.264 编码会话（\(s)）"
+        case .create(let s): return "Cannot create H.264 encoder (\(s))"
         }
     }
 }
@@ -61,7 +61,7 @@ final class Encoder: @unchecked Sendable {
         )
         if status != noErr {
             // 硬件编码不可用时退回系统默认，并在遥测里能看出来。
-            FileHandle.standardError.write(Data("硬件编码不可用（\(status)），退回默认编码器\n".utf8))
+            FileHandle.standardError.write(Data("Hardware encoder unavailable (\(status)); falling back to default\n".utf8))
             status = VTCompressionSessionCreate(
                 allocator: kCFAllocatorDefault,
                 width: Int32(width), height: Int32(height),
@@ -89,7 +89,7 @@ final class Encoder: @unchecked Sendable {
         guard let session else { return }
         let status = VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
         if status != noErr {
-            FileHandle.standardError.write(Data("编码参数设置失败 \(key): \(status)\n".utf8))
+            FileHandle.standardError.write(Data("Failed to set encoder property \(key): \(status)\n".utf8))
         }
     }
 
@@ -110,7 +110,7 @@ final class Encoder: @unchecked Sendable {
             frameProperties: props, sourceFrameRefcon: nil, infoFlagsOut: nil
         )
         if status != noErr {
-            FileHandle.standardError.write(Data("送帧失败：\(status)\n".utf8))
+            FileHandle.standardError.write(Data("Failed to encode frame: \(status)\n".utf8))
         }
     }
 

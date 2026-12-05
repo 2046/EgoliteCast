@@ -5,6 +5,8 @@ public struct WindowQuery {
     public var pid: Int32?
     public var bundleID: String?
     public var title: String?
+    /// 只接受在屏窗口；没有就报错，不硬采（宿主 App 用它等窗口回来）。
+    public var requireOnScreen = false
 
     public init(pid: Int32? = nil, bundleID: String? = nil, title: String? = nil) {
         self.pid = pid
@@ -26,8 +28,8 @@ public enum PickError: Error, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .noMatch(let what): return "没有匹配的窗口：\(what)"
-        case .tooSmall: return "匹配到的窗口太小，拒绝采集"
+        case .noMatch(let what): return "No matching window: \(what)"
+        case .tooSmall: return "Matched window is too small to capture"
         }
     }
 }
@@ -69,11 +71,15 @@ func pickWindow(_ content: SCShareableContent, _ q: WindowQuery) throws -> SCWin
         return (a.frame.width * a.frame.height) > (b.frame.width * b.frame.height)
     }
 
+    if q.requireOnScreen {
+        candidates = candidates.filter { $0.isOnScreen }
+    }
+
     guard let chosen = candidates.first else {
-        throw PickError.noMatch(q.description)
+        throw PickError.noMatch(q.description + (q.requireOnScreen ? " (no on-screen window: minimized or on another Space)" : ""))
     }
     if !chosen.isOnScreen {
-        logStderr("警告：窗口不在屏上（最小化或在别的 Space），大概率采不到帧")
+        logStderr("Warning: window is off-screen (minimized or on another Space); frames will likely be empty")
     }
     if chosen.frame.width < 64 || chosen.frame.height < 64 { throw PickError.tooSmall }
     return chosen
