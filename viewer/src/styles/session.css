@@ -1,0 +1,91 @@
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #111; overscroll-behavior: none; }
+  body { display: grid; place-items: center; overflow: hidden; }
+  video {
+    width: 100%; height: 100%; object-fit: contain; background: #111;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+  }
+  #status {
+    position: fixed; inset: auto 0 24px 0; text-align: center;
+    font: 13px/1.6 -apple-system, system-ui, sans-serif; color: #bbb;
+    pointer-events: none;
+  }
+  #ime {
+    position: fixed; left: 0; bottom: 0; width: 1px; height: 1px;
+    opacity: 0; border: 0; padding: 0; resize: none;
+  }
+  body.controlling { outline: 2px solid #3b82f6; outline-offset: -2px; }
+
+  #panel {
+    position: fixed; top: 12px; right: 12px; width: min(320px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px); overflow: auto;
+    background: rgba(10, 10, 12, 0.86); backdrop-filter: blur(20px);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 10px; box-shadow: 0 8px 32px rgba(0,0,0,.55);
+    color: #e5e7eb; font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  #panel[hidden] { display: none; }
+  #panel .hd {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 12px; font-size: 12px; font-weight: 600;
+    font-family: -apple-system, system-ui, sans-serif;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  #panel .hd button {
+    background: none; border: 0; color: #9ca3af; font-size: 14px; cursor: pointer;
+    padding: 0 2px; line-height: 1;
+  }
+  #rows { padding: 4px 12px 10px; }
+  .sec {
+    margin: 9px 0 2px; color: #93c5fd; font-size: 10px; letter-spacing: .08em;
+    text-transform: uppercase; font-family: -apple-system, system-ui, sans-serif;
+  }
+  .r { display: grid; grid-template-columns: 68px 1fr; gap: 8px; }
+  .r .k { color: #9ca3af; font-family: -apple-system, system-ui, sans-serif; }
+  .r .v { color: #f3f4f6; overflow-wrap: anywhere; }
+  .warn { color: #fca5a5; }
+
+  #menu {
+    position: fixed; z-index: 30; min-width: 190px; padding: 5px;
+    background: rgba(24, 24, 27, 0.92); backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,.1); border-radius: 10px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.55);
+    color: #e5e7eb; font: 13px -apple-system, system-ui, sans-serif;
+  }
+  #menu[hidden] { display: none; }
+  #menu button {
+    display: flex; justify-content: space-between; gap: 28px; width: 100%;
+    padding: 7px 10px; background: none; border: 0; border-radius: 6px;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  #menu button:hover { background: rgba(59,130,246,.25); }
+
+  #clip {
+    position: fixed; z-index: 40; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(480px, calc(100vw - 32px)); padding: 0 0 12px;
+    background: rgba(16, 16, 20, 0.94); backdrop-filter: blur(20px);
+    border: 1px solid rgba(255,255,255,.1); border-radius: 10px;
+    box-shadow: 0 16px 48px rgba(0,0,0,.6);
+    color: #e5e7eb; font: 12px/1.6 -apple-system, system-ui, sans-serif;
+  }
+  #clip[hidden] { display: none; }
+  #clip .hd {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 12px; font-size: 12px; font-weight: 600;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  #clip .hd button {
+    background: none; border: 0; color: #9ca3af; font-size: 14px; cursor: pointer;
+    padding: 0 2px; line-height: 1;
+  }
+  #clip .hint { margin: 10px 12px 8px; color: #9ca3af; }
+  #clipText {
+    display: block; width: calc(100% - 24px); margin: 0 12px; height: 140px;
+    box-sizing: border-box; padding: 8px; resize: vertical;
+    background: rgba(255,255,255,.04); color: #f3f4f6;
+    border: 1px solid rgba(255,255,255,.12); border-radius: 6px;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+/* Vue 挂载点：让子元素直接参与 body 的 grid 布局，视觉与原来的裸 body 一致 */
+#app { display: contents; }

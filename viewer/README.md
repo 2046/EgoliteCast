@@ -1,6 +1,11 @@
 # viewer — 观众端页面
 
-静态页。未实现。手机优先，不装客户端。
+Vue 3 + Vite，构建产物是静态文件，由 relay 直接 serve（不装客户端，手机优先）。
+
+- `npm ci && npm run build` → `dist/`（`make viewer` 会自动做）
+- relay 的 `-web` 指向 `dist`：`/` 读 `dist/index.html`，`/s/<id>` 读 `dist/session.html`，`/assets/*` 是打包产物
+- 源码：`index.html`（首页入口）/ `session.html`（实时页入口）/ `src/`（App.vue、views/、components/、styles/）
+- `src/session-client.js` 是连接 + 输入的共享模块（WebRTC / data channel / 指针 / 键盘 / IME / 剪贴板），首页浮层和实时页共用
 
 - `/` 索引：只列当前身份可见的会话
 - `/s/<id>` 会话页：看 / 接管 / 交还

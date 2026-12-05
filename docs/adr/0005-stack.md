@@ -9,7 +9,7 @@
 |---|---|---|
 | capture | Swift | ScreenCaptureKit 采集、VideoToolbox 编码，输出 H.264 Annex B 到本地 socket |
 | relay | Go + pion | 会话注册表、信令、WebRTC、输入分发、身份 provider |
-| viewer | 静态页（无框架或轻框架） | 播放、输入、接管状态 |
+| viewer | Vue 3 + Vite（构建产物静态 serve） | 播放、输入、接管状态 |
 
 ## 理由
 
@@ -19,6 +19,9 @@
 - 分发形态是"发给两台机器安装的 .app"，单二进制、无解释器依赖比 Python 合适。
 - Go 留了后路：如果以后个人场景要内嵌网络节点，`tsnet` 可以让 App 自带，不要求用户装 Tailscale。
   现在不做，但选型不挡路。
+- viewer 从手写 HTML/JS 换成 Vue 3 + Vite：UI 变复杂了（Space 网格、浮层、统计面板、右键菜单），
+  需要组件化和可维护的模板；构建产物仍是纯静态文件，由 relay 直接 serve，不引入运行时依赖。
+  这一层也**没有**把四种运行时绑进同一个 workspace / 构建图。
 
 ## 替代方案
 

@@ -568,12 +568,9 @@ func main() {
 	mux.HandleFunc("/unwatch/", handleUnwatch(*socketPath))
 	mux.HandleFunc("/health", handleHealth(reg))
 	mux.HandleFunc("/offer", handleOffer(reg, authn))
-	// 共享的观看端模块：只放这一个文件，不开放整个 viewer 目录。
-	mux.HandleFunc("/session-client.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("content-type", "text/javascript; charset=utf-8")
-		w.Header().Set("cache-control", "no-cache")
-		http.ServeFile(w, r, filepath.Join(*webDir, "session-client.js"))
-	})
+	// Vite 打包出来的静态资源（js/css/字体）：只服务 dist 根下的文件。
+	// http.Dir 会做路径清洗，/assets/../../etc/passwd 这类会落到 404，不会穿越出 webDir。
+	mux.Handle("/assets/", http.FileServer(http.Dir(*webDir)))
 	mux.HandleFunc("/s/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/s/")
 		s := reg.get(id)
