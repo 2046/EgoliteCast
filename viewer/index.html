@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -21,13 +21,13 @@
 </head>
 <body>
 <h1>EgoliteCast</h1>
-<ul id="list"><li class="empty">加载中…</li></ul>
+<ul id="list"><li class="empty">Loading…</li></ul>
 <script type="module">
 const list = document.getElementById('list');
 
 function render(sessions) {
   if (!sessions.length) {
-    list.innerHTML = '<li class="empty">还没有会话。relay 需要配置一个会话并连上采集。</li>';
+    list.innerHTML = '<li class="empty">No sessions yet. Configure a session in the relay and attach a capture.</li>';
     return;
   }
   list.innerHTML = '';
@@ -36,10 +36,10 @@ function render(sessions) {
     const a = document.createElement('a');
     a.href = '/s/' + encodeURIComponent(s.id);
     if (s.capture) a.className = 'live';
-    const size = s.width ? `${s.width}×${s.height}` : '无信号';
+    const size = s.width ? `${s.width}×${s.height}` : 'No signal';
     a.innerHTML = `
       <div class="row"><span class="id">${s.account || s.id}</span><span class="muted">${s.state}</span></div>
-      <div class="row"><span class="muted">${size}</span><span class="muted">观众 ${s.viewers}</span></div>`;
+      <div class="row"><span class="muted">${size}</span><span class="muted">Viewers ${s.viewers}</span></div>`;
     li.appendChild(a);
     list.appendChild(li);
   }
@@ -50,7 +50,7 @@ async function refresh() {
     const res = await fetch('/sessions', { cache: 'no-store' });
     render(await res.json());
   } catch (e) {
-    list.innerHTML = '<li class="empty">无法连接 relay</li>';
+    list.innerHTML = '<li class="empty">Cannot reach relay</li>';
   }
 }
 
