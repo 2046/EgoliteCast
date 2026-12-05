@@ -52,7 +52,10 @@ function onError() {
         @load="onLoad"
         @error="onError"
       />
-      <div class="ph" :hidden="ready">{{ failed ? 'Preview unavailable' : 'Loading…' }}</div>
+      <div class="ph" :hidden="ready">
+        <span v-if="failed">Preview unavailable</span>
+        <span v-else class="spinner" role="status" aria-label="Loading"></span>
+      </div>
     </div>
     <div class="meta">
       <div class="title">{{ title }}</div>
