@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,6 +39,7 @@ type frameHeader struct {
 type viewer struct {
 	pc      *webrtc.PeerConnection
 	track   *webrtc.TrackLocalStaticSample
+	dc      *webrtc.DataChannel
 	needKey atomic.Bool
 }
 
@@ -89,10 +91,12 @@ func (r *registry) list() []*session {
 type sessionConfig struct {
 	ID      string `json:"id"`
 	Account string `json:"account"`
+	Owner   string `json:"owner"`
+	Token   string `json:"token"`
 	CDP     string `json:"cdp"`
 }
 
-func loadConfig(path string, reg *registry) error {
+func loadConfig(path string, reg *registry, a *auth) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -106,19 +110,27 @@ func loadConfig(path string, reg *registry) error {
 			continue
 		}
 		s := reg.ensure(e.ID, e.Account, e.CDP)
-		if e.CDP != "" && s.cdp == nil {
-			go s.connectCDP()
+		if e.Owner != "" {
+			s.owner = e.Owner
 		}
+		if e.Token != "" {
+			s.token = e.Token
+		}
+		if a.mode == "capability" && s.token == "" {
+			s.token = randomSecret()[:24]
+			log.Printf("[%s] 未配置 token，本次生成：/s/%s?t=%s", s.id, s.id, s.token)
+		}
+		s.startCDP()
 	}
 	return nil
 }
 
-func watchConfig(path string, reg *registry) {
+func watchConfig(path string, reg *registry, a *auth) {
 	var lastMod time.Time
 	for {
 		if info, err := os.Stat(path); err == nil && info.ModTime().After(lastMod) {
 			lastMod = info.ModTime()
-			if err := loadConfig(path, reg); err != nil {
+			if err := loadConfig(path, reg, a); err != nil {
 				log.Printf("加载会话配置失败: %v", err)
 			} else {
 				log.Printf("已加载会话配置 %s", filepath.Clean(path))
@@ -130,11 +142,16 @@ func watchConfig(path string, reg *registry) {
 
 // --- HTTP ---
 
-func handleSessions(reg *registry) http.HandlerFunc {
+func handleSessions(reg *registry, a *auth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		out := []map[string]any{}
 		for _, s := range reg.list() {
-			out = append(out, s.snapshot())
+			if !a.canView(r, s) {
+				continue
+			}
+			snap := s.snapshot()
+			snap["devices"] = s.deviceCount()
+			out = append(out, snap)
 		}
 		w.Header().Set("content-type", "application/json")
 		json.NewEncoder(w).Encode(out)
@@ -158,7 +175,7 @@ func handleHealth(reg *registry) http.HandlerFunc {
 	}
 }
 
-func handleOffer(reg *registry) http.HandlerFunc {
+func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -167,6 +184,10 @@ func handleOffer(reg *registry) http.HandlerFunc {
 		s := reg.get(r.URL.Query().Get("session"))
 		if s == nil {
 			http.Error(w, "unknown session", http.StatusNotFound)
+			return
+		}
+		if !a.canView(r, s) {
+			http.Error(w, "没有权限", http.StatusForbidden)
 			return
 		}
 
@@ -196,6 +217,7 @@ func handleOffer(reg *registry) http.HandlerFunc {
 
 		v := &viewer{pc: pc, track: track}
 		v.needKey.Store(true)
+		s.requestKeyframe()
 		s.mu.Lock()
 		s.viewers[v] = struct{}{}
 		s.mu.Unlock()
@@ -212,6 +234,8 @@ func handleOffer(reg *registry) http.HandlerFunc {
 				log.Printf("[%s] 忽略 data channel: %s", s.id, dc.Label())
 				return
 			}
+			v.dc = dc
+			s.broadcastStats()
 			dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 				s.handleInput(msg.Data)
 			})
@@ -261,42 +285,42 @@ func handleOffer(reg *registry) http.HandlerFunc {
 
 // --- 采集 ---
 
-func readFrame(br *bufio.Reader) (frameHeader, []byte, error) {
+func readFrame(br *bufio.Reader) (frameHeader, []byte, []byte, error) {
 	var lenBuf, headBuf [4]byte
 	if _, err := io.ReadFull(br, lenBuf[:]); err != nil {
-		return frameHeader{}, nil, err
+		return frameHeader{}, nil, nil, err
 	}
 	total := binary.BigEndian.Uint32(lenBuf[:])
 	if total < 4 || total > 64<<20 {
-		return frameHeader{}, nil, fmt.Errorf("帧长度异常: %d", total)
+		return frameHeader{}, nil, nil, fmt.Errorf("帧长度异常: %d", total)
 	}
 	if _, err := io.ReadFull(br, headBuf[:]); err != nil {
-		return frameHeader{}, nil, err
+		return frameHeader{}, nil, nil, err
 	}
 	headLen := binary.BigEndian.Uint32(headBuf[:])
 	if headLen == 0 || headLen > total {
-		return frameHeader{}, nil, fmt.Errorf("头长度异常: %d", headLen)
+		return frameHeader{}, nil, nil, fmt.Errorf("头长度异常: %d", headLen)
 	}
 	head := make([]byte, headLen)
 	if _, err := io.ReadFull(br, head); err != nil {
-		return frameHeader{}, nil, err
+		return frameHeader{}, nil, nil, err
 	}
 	payload := make([]byte, total-headLen)
 	if _, err := io.ReadFull(br, payload); err != nil {
-		return frameHeader{}, nil, err
+		return frameHeader{}, nil, nil, err
 	}
 	var hdr frameHeader
 	if err := json.Unmarshal(head, &hdr); err != nil {
-		return frameHeader{}, nil, fmt.Errorf("帧头解析失败: %w", err)
+		return frameHeader{}, nil, nil, fmt.Errorf("帧头解析失败: %w", err)
 	}
-	return hdr, payload, nil
+	return hdr, head, payload, nil
 }
 
 func handleCapture(conn net.Conn, reg *registry) {
 	defer conn.Close()
 	br := bufio.NewReaderSize(conn, 1<<20)
 
-	hdr, _, err := readFrame(br)
+	hdr, _, _, err := readFrame(br)
 	if err != nil || hdr.Kind != "hello" || hdr.Session == "" {
 		log.Printf("采集连接缺少 hello，已断开")
 		return
@@ -307,16 +331,34 @@ func handleCapture(conn net.Conn, reg *registry) {
 		s = reg.ensure(hdr.Session, hdr.Account, "")
 	}
 	s.capture.Store(true)
-	defer s.capture.Store(false)
+	s.captureMu.Lock()
+	s.captureConn = conn
+	s.captureMu.Unlock()
+	defer func() {
+		s.capture.Store(false)
+		s.captureMu.Lock()
+		if s.captureConn == conn {
+			s.captureConn = nil
+		}
+		s.captureMu.Unlock()
+	}()
 	log.Printf("[%s] 采集已连接", s.id)
 
 	for {
-		hdr, payload, err := readFrame(br)
+		hdr, raw, payload, err := readFrame(br)
 		if err != nil {
 			log.Printf("[%s] 采集断开: %v", s.id, err)
 			return
 		}
-		s.broadcast(hdr, payload)
+		switch hdr.Kind {
+		case "stats":
+			s.applyStats(raw)
+			continue
+		case "":
+			s.broadcast(hdr, payload)
+		default:
+			log.Printf("[%s] 忽略控制帧: %s", s.id, hdr.Kind)
+		}
 	}
 }
 
@@ -345,22 +387,23 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8787", "HTTP 监听地址")
 	webDir := flag.String("web", "../viewer", "观众端页面目录")
 	configPath := flag.String("sessions", "", "会话配置文件（JSON 数组），热加载")
+	authnMode := flag.String("authn", "none", "身份模式：none | whois | capability")
 	sessionID := flag.String("session", "s1", "单会话模式下的会话 id")
 	cdpURL := flag.String("cdp", "", "单会话模式下的 CDP 地址")
 	flag.Parse()
 
 	reg := newRegistry()
+	authn := newAuth(*authnMode)
+	log.Printf("身份模式：%s", authn.mode)
 
 	if *configPath != "" {
-		if err := loadConfig(*configPath, reg); err != nil {
+		if err := loadConfig(*configPath, reg, authn); err != nil {
 			log.Printf("加载会话配置失败: %v", err)
 		}
-		go watchConfig(*configPath, reg)
+		go watchConfig(*configPath, reg, authn)
 	} else {
 		s := reg.ensure(*sessionID, "", *cdpURL)
-		if *cdpURL != "" {
-			go s.connectCDP()
-		}
+		s.startCDP()
 	}
 
 	go func() {
@@ -370,10 +413,28 @@ func main() {
 	}()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/sessions", handleSessions(reg))
+	mux.HandleFunc("/sessions", handleSessions(reg, authn))
 	mux.HandleFunc("/health", handleHealth(reg))
-	mux.HandleFunc("/offer", handleOffer(reg))
+	mux.HandleFunc("/offer", handleOffer(reg, authn))
 	mux.HandleFunc("/s/", func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/s/")
+		s := reg.get(id)
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if token := r.URL.Query().Get("t"); token != "" {
+			if s.consumeToken(w, token) {
+				http.Redirect(w, r, "/s/"+id, http.StatusFound)
+				return
+			}
+			http.Error(w, "token 无效", http.StatusForbidden)
+			return
+		}
+		if !authn.canView(r, s) {
+			http.Error(w, "没有权限", http.StatusForbidden)
+			return
+		}
 		http.ServeFile(w, r, filepath.Join(*webDir, "session.html"))
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

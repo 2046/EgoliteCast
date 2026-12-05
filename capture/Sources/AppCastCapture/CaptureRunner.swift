@@ -9,6 +9,8 @@ protocol FrameSink: AnyObject {
     var keyframes: Int { get }
     var bytes: Int { get }
     func write(payload: Data, key: Bool, ptsUs: Int64)
+    func takeForceKey() -> Bool
+    func writeStats(_ json: String)
     func close()
 }
 
@@ -38,6 +40,10 @@ final class FileSink: FrameSink {
         if key { keyframes += 1 }
     }
 
+    func takeForceKey() -> Bool { false }
+
+    func writeStats(_ json: String) {}
+
     func close() {
         lock.lock()
         defer { lock.unlock() }
@@ -55,6 +61,7 @@ final class SocketSink: FrameSink {
     private let fd: Int32
     private let lock = NSLock()
     private var seq: Int64 = 0
+    private var forceKeyPending = false
     private(set) var bytes = 0
     private(set) var frames = 0
     private(set) var keyframes = 0
@@ -102,6 +109,66 @@ final class SocketSink: FrameSink {
         let hello = "{\"v\":0,\"kind\":\"hello\",\"session\":\"\(session)\"\(accountField)}"
             .data(using: .utf8)!
         writeFrame(header: hello, payload: Data())
+
+        // relay 会在新观众加入时要求立刻出一个关键帧。
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            self?.readControlLoop()
+        }
+    }
+
+    func writeStats(_ json: String) {
+        guard let data = json.data(using: .utf8) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        writeFrame(header: data, payload: Data())
+    }
+
+    func takeForceKey() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let pending = forceKeyPending
+        forceKeyPending = false
+        return pending
+    }
+
+    private func readControlLoop() {
+        var head = [UInt8](repeating: 0, count: 8)
+        while true {
+            let ok = head.withUnsafeMutableBytes { ptr -> Bool in
+                readExact(ptr.baseAddress!, 8)
+            }
+            guard ok else { return }
+
+            let total = Int(head[0]) << 24 | Int(head[1]) << 16 | Int(head[2]) << 8 | Int(head[3])
+            let headLen = Int(head[4]) << 24 | Int(head[5]) << 16 | Int(head[6]) << 8 | Int(head[7])
+            guard total >= 0, headLen > 0, headLen <= total, total < 1 << 20 else { return }
+
+            var raw = [UInt8](repeating: 0, count: total)
+            let readOK = raw.withUnsafeMutableBytes { ptr -> Bool in
+                readExact(ptr.baseAddress!, total)
+            }
+            guard readOK else { return }
+
+            let header = String(bytes: raw[0..<headLen], encoding: .utf8) ?? ""
+            if header.contains("force-key") {
+                lock.lock()
+                forceKeyPending = true
+                lock.unlock()
+            }
+        }
+    }
+
+    private func readExact(_ buf: UnsafeMutableRawPointer, _ count: Int) -> Bool {
+        var offset = 0
+        while offset < count {
+            let n = Darwin.read(fd, buf.advanced(by: offset), count - offset)
+            if n <= 0 {
+                if n < 0 && errno == EINTR { continue }
+                return false
+            }
+            offset += n
+        }
+        return true
     }
 
     private func writeFrame(header: Data, payload: Data) {
@@ -187,11 +254,13 @@ enum SocketError: Error, CustomStringConvertible {
 
 final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let encoder: Encoder
+    private let forceKey: () -> Bool
     private(set) var framesIn = 0
     private var firstPTS: CMTime?
 
-    init(encoder: Encoder) {
+    init(encoder: Encoder, forceKey: @escaping () -> Bool) {
         self.encoder = encoder
+        self.forceKey = forceKey
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
@@ -210,7 +279,7 @@ final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if firstPTS == nil { firstPTS = pts }
         framesIn += 1
-        encoder.encode(pixelBuffer, pts: pts, forceKey: framesIn == 1)
+        encoder.encode(pixelBuffer, pts: pts, forceKey: framesIn == 1 || forceKey())
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

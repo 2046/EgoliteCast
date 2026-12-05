@@ -1,12 +1,17 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
@@ -15,8 +20,25 @@ type session struct {
 	id      string
 	account string
 	cdpURL  string
-	cdp     *cdpClient
-	cdpMu   sync.Mutex
+	cdp     atomic.Pointer[cdpClient]
+
+	owner string
+	token string
+
+	devMu   sync.Mutex
+	devices map[string]time.Time
+
+	captureMu   sync.Mutex
+	captureConn net.Conn
+
+	cdpOnce sync.Once
+
+	started time.Time
+
+	statsMu     sync.Mutex
+	stats       captureStats
+	lastClick   string
+	lastClickAt string
 
 	capture atomic.Bool
 	frames  atomic.Int64
@@ -34,28 +56,41 @@ func newSession(id, account, cdpURL string) *session {
 	return &session{
 		id:      id,
 		account: account,
+		owner:   account,
 		cdpURL:  cdpURL,
+		started: time.Now(),
+		devices: map[string]time.Time{},
 		viewers: map[*viewer]struct{}{},
 	}
 }
 
-func (s *session) connectCDP() {
+func (s *session) startCDP() {
 	if s.cdpURL == "" {
 		return
 	}
-	s.cdpMu.Lock()
-	defer s.cdpMu.Unlock()
-	if s.cdp != nil {
+	s.cdpOnce.Do(func() {
+		go s.ensureCDP()
+		go s.refreshMetrics()
+	})
+}
+
+// ensureCDP 维持一条 CDP 连接；断了就每 3 秒重试一次。
+func (s *session) ensureCDP() {
+	if s.cdpURL == "" {
 		return
 	}
-	c, target, err := dialCDP(s.cdpURL)
-	if err != nil {
-		log.Printf("[%s] CDP 不可用，输入关闭: %v", s.id, err)
-		return
+	for {
+		c := s.cdp.Load()
+		if c == nil || c.closed.Load() {
+			if c2, target, err := dialCDP(s.cdpURL); err != nil {
+				log.Printf("[%s] CDP 不可用，3 秒后重试: %v", s.id, err)
+			} else {
+				s.cdp.Store(c2)
+				log.Printf("[%s] CDP 已连接: %q %s", s.id, target.Title, target.URL)
+			}
+		}
+		time.Sleep(3 * time.Second)
 	}
-	s.cdp = c
-	log.Printf("[%s] CDP 已连接: %q %s", s.id, target.Title, target.URL)
-	go s.refreshMetrics()
 }
 
 func (s *session) broadcast(hdr frameHeader, payload []byte) {
@@ -90,10 +125,12 @@ func (s *session) broadcast(hdr frameHeader, payload []byte) {
 // refreshMetrics 定期取页面尺寸，算出视频顶部那一段浏览器 chrome 的高度。
 func (s *session) refreshMetrics() {
 	for {
-		if s.cdp == nil || s.cdp.closed.Load() {
-			return
+		c := s.cdp.Load()
+		if c == nil || c.closed.Load() {
+			time.Sleep(time.Second)
+			continue
 		}
-		m, err := s.cdp.metrics()
+		m, err := c.metrics()
 		if err != nil {
 			log.Printf("[%s] 取页面度量失败: %v", s.id, err)
 		} else {
@@ -182,10 +219,13 @@ var keyTable = map[string]struct {
 	"ArrowDown":  {"ArrowDown", 40, ""},
 	"Home":       {"Home", 36, ""},
 	"End":        {"End", 35, ""},
+	"PageUp":     {"PageUp", 33, ""},
+	"PageDown":   {"PageDown", 34, ""},
 }
 
 func (s *session) handleInput(raw []byte) {
-	if s.cdp == nil {
+	c := s.cdp.Load()
+	if c == nil {
 		return
 	}
 	var ev inputEvent
@@ -194,6 +234,7 @@ func (s *session) handleInput(raw []byte) {
 	}
 	m := s.metrics.Load()
 	if m == nil {
+		log.Printf("[%s] 输入被丢弃：还没有页面度量", s.id)
 		return
 	}
 
@@ -203,15 +244,20 @@ func (s *session) handleInput(raw []byte) {
 		if !ok {
 			return
 		}
-		s.cdp.call("Input.dispatchMouseEvent", map[string]any{
+		c.call("Input.dispatchMouseEvent", map[string]any{
 			"type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0,
 		}, time.Second)
 
 	case "pointer.click":
 		x, y, ok := s.toCSS(ev.X, ev.Y, *m)
 		if !ok {
+			log.Printf("[%s] 点击被丢弃：归一化坐标 %.3f,%.3f 落在工具栏区域（cropTop=%d，采集 %dx%d）",
+				s.id, ev.X, ev.Y, s.cropTop.Load(), s.width.Load(), s.height.Load())
+			s.recordClick("丢弃（工具栏区域）")
 			return
 		}
+		log.Printf("[%s] 点击 %.3f,%.3f → CSS %.1f,%.1f（button=%s）", s.id, ev.X, ev.Y, x, y, ev.Button)
+		s.recordClick(fmt.Sprintf("%.3f,%.3f → %.0f,%.0f", ev.X, ev.Y, x, y))
 		button := ev.Button
 		if button == "" {
 			button = "left"
@@ -224,11 +270,11 @@ func (s *session) handleInput(raw []byte) {
 		if button == "right" {
 			buttons = 2
 		}
-		s.cdp.call("Input.dispatchMouseEvent", map[string]any{
+		c.call("Input.dispatchMouseEvent", map[string]any{
 			"type": "mousePressed", "x": x, "y": y, "button": button,
 			"buttons": buttons, "clickCount": count,
 		}, time.Second)
-		s.cdp.call("Input.dispatchMouseEvent", map[string]any{
+		c.call("Input.dispatchMouseEvent", map[string]any{
 			"type": "mouseReleased", "x": x, "y": y, "button": button,
 			"buttons": 0, "clickCount": count,
 		}, time.Second)
@@ -238,7 +284,7 @@ func (s *session) handleInput(raw []byte) {
 		if !ok {
 			return
 		}
-		s.cdp.call("Input.dispatchMouseEvent", map[string]any{
+		c.call("Input.dispatchMouseEvent", map[string]any{
 			"type": "mouseWheel", "x": x, "y": y, "deltaX": ev.DX, "deltaY": ev.DY,
 		}, time.Second)
 
@@ -250,7 +296,7 @@ func (s *session) handleInput(raw []byte) {
 		if ev.Text == "" {
 			return
 		}
-		s.cdp.call("Input.insertText", map[string]any{"text": ev.Text}, 2*time.Second)
+		c.call("Input.insertText", map[string]any{"text": ev.Text}, 2*time.Second)
 
 	case "key":
 		info, ok := keyTable[ev.Key]
@@ -258,7 +304,7 @@ func (s *session) handleInput(raw []byte) {
 			return
 		}
 		if ev.Action == "up" {
-			s.cdp.call("Input.dispatchKeyEvent", map[string]any{
+			c.call("Input.dispatchKeyEvent", map[string]any{
 				"type": "keyUp", "key": ev.Key, "code": info.code,
 				"windowsVirtualKeyCode": info.vk, "nativeVirtualKeyCode": info.vk,
 			}, time.Second)
@@ -271,14 +317,131 @@ func (s *session) handleInput(raw []byte) {
 		if info.text != "" {
 			params["text"] = info.text
 		}
-		s.cdp.call("Input.dispatchKeyEvent", params, time.Second)
+		c.call("Input.dispatchKeyEvent", params, time.Second)
 		if ev.Action == "press" {
-			s.cdp.call("Input.dispatchKeyEvent", map[string]any{
+			c.call("Input.dispatchKeyEvent", map[string]any{
 				"type": "keyUp", "key": ev.Key, "code": info.code,
 				"windowsVirtualKeyCode": info.vk, "nativeVirtualKeyCode": info.vk,
 			}, time.Second)
 		}
 	}
+}
+
+// --- 采集侧统计 ---
+
+type captureStats struct {
+	App, Title                     string
+	PID, WindowID                  int
+	Width, Height                  int
+	FramesIn, FramesOut, Keyframes int
+	EncodeP50, EncodeP95           float64
+	Uptime                         int
+	Updated                        time.Time
+}
+
+func (s *session) applyStats(raw []byte) {
+	var st struct {
+		App       string  `json:"app"`
+		Title     string  `json:"title"`
+		PID       int     `json:"pid"`
+		WindowID  int     `json:"windowId"`
+		Width     int     `json:"width"`
+		Height    int     `json:"height"`
+		FramesIn  int     `json:"framesIn"`
+		FramesOut int     `json:"framesOut"`
+		Keyframes int     `json:"keyframes"`
+		EncodeP50 float64 `json:"encodeP50"`
+		EncodeP95 float64 `json:"encodeP95"`
+		Uptime    int     `json:"uptime"`
+	}
+	if json.Unmarshal(raw, &st) != nil {
+		return
+	}
+	if s.stats.Updated.IsZero() {
+		log.Printf("[%s] 采集统计已就绪: %s — %q %dx%d", s.id, st.App, st.Title, st.Width, st.Height)
+	}
+	s.statsMu.Lock()
+	s.stats = captureStats{
+		App: st.App, Title: st.Title, PID: st.PID, WindowID: st.WindowID,
+		Width: st.Width, Height: st.Height,
+		FramesIn: st.FramesIn, FramesOut: st.FramesOut, Keyframes: st.Keyframes,
+		EncodeP50: st.EncodeP50, EncodeP95: st.EncodeP95,
+		Uptime: st.Uptime, Updated: time.Now(),
+	}
+	s.statsMu.Unlock()
+	s.broadcastStats()
+}
+
+// broadcastStats 把采集、输入和会话状态合成一条消息发给观众端。
+func (s *session) broadcastStats() {
+	s.mu.Lock()
+	vs := make([]*viewer, 0, len(s.viewers))
+	for v := range s.viewers {
+		vs = append(vs, v)
+	}
+	viewers := len(s.viewers)
+	s.mu.Unlock()
+
+	s.statsMu.Lock()
+	st := s.stats
+	lastClick, lastClickAt := s.lastClick, s.lastClickAt
+	s.statsMu.Unlock()
+
+	fps := 0.0
+	if st.Uptime > 0 {
+		fps = float64(st.FramesIn) / float64(st.Uptime)
+	}
+	fps = float64(int(fps*10+0.5)) / 10
+
+	m := s.metrics.Load()
+	dpr := 0.0
+	if m != nil {
+		dpr = m.DPR
+	}
+
+	last := s.lastAt.Load()
+	frameAge := int64(-1)
+	if last > 0 {
+		frameAge = time.Since(time.Unix(0, last)).Milliseconds()
+	}
+
+	msg := map[string]any{
+		"type":    "stats",
+		"session": s.id,
+		"account": s.account,
+		"viewers": viewers,
+		"uptime":  int(time.Since(s.started).Seconds()),
+		"ageMs":   frameAge,
+		"capture": map[string]any{
+			"app": st.App, "title": st.Title, "pid": st.PID, "windowId": st.WindowID,
+			"width": st.Width, "height": st.Height, "fps": fps,
+			"framesIn": st.FramesIn, "framesOut": st.FramesOut, "keyframes": st.Keyframes,
+			"encodeP50": st.EncodeP50, "encodeP95": st.EncodeP95,
+		},
+		"input": map[string]any{
+			"cropTop": s.cropTop.Load(), "dpr": dpr,
+			"lastClick": lastClick, "lastClickAt": lastClickAt,
+		},
+	}
+	payload, _ := json.Marshal(msg)
+	for _, v := range vs {
+		if v.dc == nil {
+			continue
+		}
+		if v.dc.ReadyState() != webrtc.DataChannelStateOpen {
+			continue
+		}
+		if err := v.dc.SendText(string(payload)); err != nil {
+			log.Printf("[%s] 统计下发失败: %v", s.id, err)
+		}
+	}
+}
+
+func (s *session) recordClick(text string) {
+	s.statsMu.Lock()
+	s.lastClick = text
+	s.lastClickAt = time.Now().Format("15:04:05")
+	s.statsMu.Unlock()
 }
 
 // toCSS 把归一化窗口坐标换成页面 CSS 坐标。
@@ -301,4 +464,64 @@ func (s *session) toCSS(nx, ny float64, m pageMetrics) (float64, float64, bool) 
 		return 0, 0, false
 	}
 	return xPx / dpr, (yPx - top) / dpr, true
+}
+
+// --- 设备凭证（capability 模式） ---
+
+func (s *session) hasDevice(r *http.Request) bool {
+	cookie, err := r.Cookie("appcast_" + s.id)
+	if err != nil || cookie.Value == "" {
+		return false
+	}
+	s.devMu.Lock()
+	defer s.devMu.Unlock()
+	_, ok := s.devices[cookie.Value]
+	return ok
+}
+
+// consumeToken 校验一次性 token，成功则发放设备凭证并写 cookie。
+func (s *session) consumeToken(w http.ResponseWriter, token string) bool {
+	if token == "" || s.token == "" || token != s.token {
+		return false
+	}
+	secret := randomSecret()
+	if secret == "" {
+		return false
+	}
+	s.devMu.Lock()
+	s.devices[secret] = time.Now()
+	s.devMu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "appcast_" + s.id,
+		Value:    secret,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   60 * 60 * 24 * 365,
+	})
+	return true
+}
+
+func (s *session) deviceCount() int {
+	s.devMu.Lock()
+	defer s.devMu.Unlock()
+	return len(s.devices)
+}
+
+// requestKeyframe 让采集端立刻出一个关键帧，新观众不用等 GOP。
+func (s *session) requestKeyframe() {
+	s.captureMu.Lock()
+	defer s.captureMu.Unlock()
+	if s.captureConn == nil {
+		return
+	}
+	header := []byte(`{"v":0,"kind":"force-key"}`)
+	buf := make([]byte, 8+len(header))
+	binary.BigEndian.PutUint32(buf[0:4], uint32(len(header)))
+	binary.BigEndian.PutUint32(buf[4:8], uint32(len(header)))
+	copy(buf[8:], header)
+	if _, err := s.captureConn.Write(buf); err != nil {
+		log.Printf("[%s] 请求关键帧失败: %v", s.id, err)
+	}
 }

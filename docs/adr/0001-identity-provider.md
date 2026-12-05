@@ -32,6 +32,15 @@
 - host 需要持久化设备凭证与会话归属（见 0004）。
 - 公司场景明确不支持外网访问（人不在内网就看不了）。这是产品边界，不是缺陷。
 
+## 实现状态（2026-12-05）
+
+- `whois`：来源 IP → `tailscale whois --json`，结果缓存 60 秒，与会话 `owner` 比对。
+- `capability`：`/s/<id>?t=<token>` 换 `appcast_<id>` cookie（HttpOnly、Path=/、SameSite=Lax、一年）。
+  token 来自会话配置；未配置时启动生成并写日志。
+- `/sessions`、`/s/<id>`、`/offer` 三处都校验；未配对设备看到的是空列表。
+- 设备凭证只在内存里，重启后需要重新配对。持久化到 `data/devices.json` 还没做（见 0004）。
+- `whois` 模式只在本机做了代码路径验证，没有真实 tailnet 设备的验收数据。
+
 ## 未决
 
 - 公司若最终给每人一个 tailnet 身份，公司侧也可以切到 `whois`，`capability` 降级为兜底。

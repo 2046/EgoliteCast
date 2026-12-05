@@ -1,4 +1,4 @@
 [
-  { "id": "me", "account": "me", "cdp": "http://127.0.0.1:9333" },
-  { "id": "alice", "account": "alice", "cdp": "http://127.0.0.1:9334" }
+  { "id": "me", "account": "me", "owner": "me@example.com", "token": "换成随机串", "cdp": "http://127.0.0.1:9333" },
+  { "id": "alice", "account": "alice", "owner": "alice@example.com", "token": "另一个随机串", "cdp": "http://127.0.0.1:9334" }
 ]

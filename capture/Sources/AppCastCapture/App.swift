@@ -111,7 +111,7 @@ struct AppCastCapture {
         )
         try encoder.start()
 
-        let runner = CaptureRunner(encoder: encoder)
+        let runner = CaptureRunner(encoder: encoder, forceKey: { sink.takeForceKey() })
         let config = SCStreamConfiguration()
         config.width = w
         config.height = h
@@ -131,6 +131,39 @@ struct AppCastCapture {
               + "win=\(window.windowID) \(String(format: "%.0f×%.0f pt", window.frame.width, window.frame.height)) "
               + "→ \(w)×\(h) px @\(o.fps)fps")
 
+        let startedAt = Date()
+        let statsTimer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "appcast.stats"))
+        statsTimer.schedule(deadline: .now() + 1, repeating: 1)
+        statsTimer.setEventHandler {
+            latLock.lock()
+            let sorted = latencies.suffix(300).sorted()
+            latLock.unlock()
+            func percentile(_ q: Double) -> Double {
+                guard !sorted.isEmpty else { return 0 }
+                let i = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * q).rounded())))
+                return (sorted[i] * 100).rounded() / 100
+            }
+            let payload: [String: Any] = [
+                "v": 0, "kind": "stats",
+                "app": app?.applicationName ?? "",
+                "title": window.title ?? "",
+                "pid": Int(app?.processID ?? 0),
+                "windowId": Int(window.windowID),
+                "width": w, "height": h,
+                "framesIn": runner.framesIn,
+                "framesOut": sink.frames,
+                "keyframes": sink.keyframes,
+                "encodeP50": percentile(0.5),
+                "encodeP95": percentile(0.95),
+                "uptime": Int(Date().timeIntervalSince(startedAt)),
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload),
+               let text = String(data: data, encoding: .utf8) {
+                sink.writeStats(text)
+            }
+        }
+        statsTimer.resume()
+
         var usage0 = rusage()
         getrusage(RUSAGE_SELF, &usage0)
         let t0 = CFAbsoluteTimeGetCurrent()
@@ -139,6 +172,7 @@ struct AppCastCapture {
         try await Task.sleep(nanoseconds: UInt64(o.seconds * 1_000_000_000))
         try? await stream.stopCapture()
 
+        statsTimer.cancel()
         encoder.finish()
         sink.close()
 

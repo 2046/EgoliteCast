@@ -22,23 +22,89 @@
     opacity: 0; border: 0; padding: 0; resize: none;
   }
   body.controlling { outline: 2px solid #3b82f6; outline-offset: -2px; }
+
+  #panel {
+    position: fixed; top: 12px; right: 12px; width: min(320px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px); overflow: auto;
+    background: rgba(10, 10, 12, 0.86); backdrop-filter: blur(20px);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 10px; box-shadow: 0 8px 32px rgba(0,0,0,.55);
+    color: #e5e7eb; font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  #panel[hidden] { display: none; }
+  #panel .hd {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 12px; font-size: 12px; font-weight: 600;
+    font-family: -apple-system, system-ui, sans-serif;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  #panel .hd button {
+    background: none; border: 0; color: #9ca3af; font-size: 14px; cursor: pointer;
+    padding: 0 2px; line-height: 1;
+  }
+  #rows { padding: 4px 12px 10px; }
+  .sec {
+    margin: 9px 0 2px; color: #93c5fd; font-size: 10px; letter-spacing: .08em;
+    text-transform: uppercase; font-family: -apple-system, system-ui, sans-serif;
+  }
+  .r { display: grid; grid-template-columns: 68px 1fr; gap: 8px; }
+  .r .k { color: #9ca3af; font-family: -apple-system, system-ui, sans-serif; }
+  .r .v { color: #f3f4f6; overflow-wrap: anywhere; }
+  .warn { color: #fca5a5; }
+
+  #menu {
+    position: fixed; z-index: 30; min-width: 190px; padding: 5px;
+    background: rgba(24, 24, 27, 0.92); backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,.1); border-radius: 10px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.55);
+    color: #e5e7eb; font: 13px -apple-system, system-ui, sans-serif;
+  }
+  #menu[hidden] { display: none; }
+  #menu button {
+    display: flex; justify-content: space-between; gap: 28px; width: 100%;
+    padding: 7px 10px; background: none; border: 0; border-radius: 6px;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  #menu button:hover { background: rgba(59,130,246,.25); }
+  #menu .sep { height: 1px; margin: 5px 6px; background: rgba(255,255,255,.08); }
+  #menu .hint { color: #9ca3af; font-size: 11px; }
 </style>
 </head>
 <body>
 <video id="v" autoplay playsinline muted></video>
 <textarea id="ime" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
 <div id="status">连接中…</div>
+
+<div id="panel" hidden>
+  <div class="hd"><span>统计信息</span><button id="closePanel" aria-label="关闭">✕</button></div>
+  <div id="rows"></div>
+</div>
+
+<div id="menu" hidden>
+  <button data-act="stats">统计信息</button>
+  <button data-act="fullscreen">全屏</button>
+  <button data-act="reload">重新连接</button>
+  <div class="sep"></div>
+  <button data-act="remote-right">发送右键给远端<span class="hint">⌘/Ctrl+右键</span></button>
+</div>
+
 <script type="module">
 const video = document.getElementById('v');
 const statusEl = document.getElementById('status');
 const ime = document.getElementById('ime');
+const panel = document.getElementById('panel');
+const rows = document.getElementById('rows');
+const menu = document.getElementById('menu');
 
 const sid = decodeURIComponent(location.pathname.replace(/^\/s\//, '').replace(/\/$/, ''));
 
+let pc = null;
 let dc = null;
 let seq = 0;
 let composing = false;
 let lastMove = 0;
+let hostStats = null;
+let panelOpen = false;
 
 function show(text) {
   statusEl.textContent = text;
@@ -70,12 +136,24 @@ function normPoint(clientX, clientY) {
 }
 
 video.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) return; // 右键交给 contextmenu 处理
   e.preventDefault();
   ime.focus({ preventScroll: true });
   const p = normPoint(e.clientX, e.clientY);
   if (!p) return;
-  const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
+  const button = e.button === 1 ? 'middle' : 'left';
   send({ type: 'pointer.click', x: p.x, y: p.y, button, count: 1 });
+});
+
+// 右键：开本地面板菜单；Ctrl/⌘ + 右键才转发给远端页面。
+video.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {
+    const p = normPoint(e.clientX, e.clientY);
+    if (p) send({ type: 'pointer.click', x: p.x, y: p.y, button: 'right', count: 1 });
+    return;
+  }
+  openMenu(e.clientX, e.clientY);
 });
 
 video.addEventListener('pointermove', (e) => {
@@ -94,10 +172,9 @@ video.addEventListener('wheel', (e) => {
   send({ type: 'pointer.wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
 }, { passive: false });
 
-video.addEventListener('contextmenu', (e) => e.preventDefault());
-
 const KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'Delete',
-  'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End']);
+  'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End',
+  'PageUp', 'PageDown']);
 
 ime.addEventListener('keydown', (e) => {
   if (!KEYS.has(e.key)) return;
@@ -120,6 +197,161 @@ ime.addEventListener('input', (e) => {
   ime.value = '';
 });
 
+// --- 统计面板 ---
+
+function togglePanel(force) {
+  panelOpen = force === undefined ? !panelOpen : force;
+  panel.hidden = !panelOpen;
+  if (panelOpen) renderPanel();
+}
+
+document.getElementById('closePanel').addEventListener('click', (e) => {
+  e.stopPropagation();
+  togglePanel(false);
+});
+
+// --- 右键菜单 ---
+
+let menuAt = null;
+
+function openMenu(x, y) {
+  menuAt = { x, y };
+  const full = !!document.fullscreenElement;
+  menu.querySelector('[data-act="fullscreen"]').firstChild.textContent = full ? '退出全屏' : '全屏';
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8));
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+
+function closeMenu() {
+  if (menu.hidden) return;
+  menu.hidden = true;
+}
+
+menu.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  closeMenu();
+  if (act === 'stats') {
+    togglePanel();
+  } else if (act === 'fullscreen') {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  } else if (act === 'reload') {
+    location.reload();
+  } else if (act === 'remote-right' && menuAt) {
+    const p = normPoint(menuAt.x, menuAt.y);
+    if (p) send({ type: 'pointer.click', x: p.x, y: p.y, button: 'right', count: 1 });
+  }
+});
+
+// 菜单开着时：点菜单外关掉；点在画面上顺手吞掉，免得误触发远端点击。
+document.addEventListener('pointerdown', (e) => {
+  if (menu.hidden || menu.contains(e.target)) return;
+  closeMenu();
+  if (e.target === video) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeMenu();
+    togglePanel(false);
+  }
+});
+window.addEventListener('blur', closeMenu);
+window.addEventListener('resize', closeMenu);
+
+function row(key, value, warn) {
+  return `<div class="r"><span class="k">${key}</span><span class="v${warn ? ' warn' : ''}">${value}</span></div>`;
+}
+function section(title) {
+  return `<div class="sec">${title}</div>`;
+}
+function num(v, digits = 0) {
+  return typeof v === 'number' && isFinite(v) ? v.toFixed(digits) : '—';
+}
+
+async function localStats() {
+  const out = {};
+  if (!pc) return out;
+  let pair = null;
+  const candidates = new Map();
+  const report = await pc.getStats();
+  report.forEach((s) => {
+    if (s.type === 'local-candidate') {
+      candidates.set(s.id, s);
+    } else if (s.type === 'inbound-rtp' && (s.kind === 'video' || s.mediaType === 'video')) {
+      out.width = s.frameWidth;
+      out.height = s.frameHeight;
+      out.fps = s.framesPerSecond;
+      out.decoded = s.framesDecoded;
+      out.dropped = s.framesDropped;
+      out.jitter = s.jitter;
+      out.bytes = s.bytesReceived;
+    } else if (s.type === 'candidate-pair' && s.state === 'succeeded') {
+      pair = s;
+    }
+  });
+  if (pair) {
+    out.rtt = pair.currentRoundTripTime;
+    const c = candidates.get(pair.localCandidateId);
+    if (c) out.path = c.candidateType + (c.protocol ? ' / ' + c.protocol : '');
+  }
+  return out;
+}
+
+async function renderPanel() {
+  if (!panelOpen) return;
+  const local = await localStats();
+  const h = hostStats || {};
+  const cap = h.capture || {};
+  const inp = h.input || {};
+
+  const connected = pc && pc.connectionState === 'connected';
+  const parts = [];
+
+  parts.push(section('会话'));
+  parts.push(row('会话', `${h.session || sid}${h.account ? ' · ' + h.account : ''}`));
+  parts.push(row('观众 / 运行', `${num(h.viewers)} · ${h.uptime != null ? h.uptime + 's' : '—'}`));
+  parts.push(row('上一帧', h.ageMs >= 0 ? `${h.ageMs}ms 前` : '—', h.ageMs > 1000));
+
+  parts.push(section('采集（主机）'));
+  parts.push(row('窗口', cap.app ? `${cap.app} — ${cap.title || '(无标题)'}` : '—'));
+  parts.push(row('pid / 窗口', cap.pid ? `${cap.pid} / ${cap.windowId}` : '—'));
+  parts.push(row('源', cap.width ? `${cap.width}×${cap.height} @ ${num(cap.fps, 1)}fps` : '—'));
+  parts.push(row('编码', `p50 ${num(cap.encodeP50, 1)} · p95 ${num(cap.encodeP95, 1)} ms`));
+  parts.push(row('出帧', cap.framesOut != null ? `${cap.framesOut} 帧 · ${cap.keyframes} 关键帧` : '—'));
+
+  parts.push(section('接收（本机）'));
+  parts.push(row('连接', pc ? pc.connectionState : '—', !connected));
+  parts.push(row('分辨率', local.width ? `${local.width}×${local.height} · ${num(local.fps, 1)} fps` : '—'));
+  parts.push(row('解码 / 丢帧', `${num(local.decoded)} / ${num(local.dropped)}`, local.dropped > 0));
+  parts.push(row('抖动 / RTT', `${local.jitter != null ? num(local.jitter * 1000, 1) : '—'} / ${local.rtt != null ? num(local.rtt * 1000, 1) : '—'} ms`));
+  parts.push(row('路径', local.path || '—'));
+  parts.push(row('已收', local.bytes ? `${(local.bytes / 1024 / 1024).toFixed(2)} MB` : '—'));
+
+  parts.push(section('输入'));
+  parts.push(row('通道', `${dc ? dc.readyState : 'none'} · 已发 ${seq}`, dc && dc.readyState !== 'open'));
+  parts.push(row('最近点击', inp.lastClick ? `${inp.lastClick} (${inp.lastClickAt})` : '—'));
+  parts.push(row('映射', inp.cropTop != null ? `cropTop ${inp.cropTop}px · DPR ${num(inp.dpr, 1)}` : '—'));
+
+  rows.innerHTML = parts.join('');
+}
+
+setInterval(() => { if (panelOpen) renderPanel(); }, 1000);
+
+// --- WebRTC ---
+
 async function waitIce(pc, timeoutMs = 3000) {
   if (pc.iceGatheringState === 'complete') return;
   await new Promise((resolve) => {
@@ -134,7 +366,7 @@ async function waitIce(pc, timeoutMs = 3000) {
 async function start() {
   if (!sid) { show('缺少会话 id'); return; }
 
-  const pc = new RTCPeerConnection({ iceServers: [] });
+  pc = new RTCPeerConnection({ iceServers: [] });
   pc.addTransceiver('video', { direction: 'recvonly' });
 
   dc = pc.createDataChannel('input', { ordered: true });
@@ -143,7 +375,7 @@ async function start() {
   dc.onmessage = (e) => {
     try {
       const msg = JSON.parse(e.data);
-      if (msg.type === 'meta') window.__appcastMeta = msg;
+      if (msg.type === 'stats') hostStats = msg;
     } catch {}
   };
 
@@ -183,8 +415,12 @@ window.__appcast = {
     status: statusEl.textContent,
     dataChannel: dc ? dc.readyState : 'none',
     seq,
-    meta: window.__appcastMeta || null,
+    panelOpen,
+    menuOpen: !menu.hidden,
+    stats: hostStats,
   }),
+  panelText: () => rows.innerText,
+  togglePanel,
 };
 
 start().catch((e) => show(String(e)));
