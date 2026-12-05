@@ -42,7 +42,9 @@ make install  # 装到 ~/Applications 并挂 LaunchAgent（登录自启）
 - 首次从 Finder / LaunchAgent 启动时，系统会要屏幕录制权限，在
   「系统设置 → 隐私与安全性 → 屏幕录制」里勾选 EgoliteCast。
 - 开发时直接从终端跑 `dist/EgoliteCast.app/Contents/MacOS/EgoliteCast` 会继承终端的授权，不会弹窗。
-- ad-hoc 签名每次重新构建 cdhash 就变，授权会掉、要重新勾选。正式发布走 Developer ID（见 `docs/adr/0004`）。
+- 构建默认用自签身份 `EgoliteCast Dev`（先跑一次 `scripts/dev-sign-identity.sh` 创建）。
+  固定证书后重建不会再掉授权；没有这个身份时退回 ad-hoc，每次重建都要重新勾选。
+- 正式发布走 Developer ID（见 `docs/adr/0004`）。
 
 ## 还没做
 

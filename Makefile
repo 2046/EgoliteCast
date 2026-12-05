@@ -23,7 +23,9 @@ bundle: relay capture app
 	@cp relay/egolite-relay $(BUNDLE)/Contents/Resources/egolite-relay
 	@cp -R viewer $(BUNDLE)/Contents/Resources/viewer
 	@cp app/Info.plist $(BUNDLE)/Contents/Info.plist
-	@codesign --force --deep --sign - $(BUNDLE) 2>/dev/null
+	@cp app/AppIcon.icns $(BUNDLE)/Contents/Resources/AppIcon.icns
+	@codesign --force --deep --sign "EgoliteCast Dev" $(BUNDLE) 2>/dev/null \
+		|| codesign --force --deep --sign - $(BUNDLE)
 	@echo "打包完成: $(BUNDLE)"
 
 run: bundle
