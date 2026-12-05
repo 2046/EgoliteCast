@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard let wid = windowID else {
-            failWatch(req, "Window is on another Space")
+            failWatch(req, "Window is minimized or on another Space")
             return
         }
 

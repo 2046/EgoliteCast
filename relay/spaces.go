@@ -478,8 +478,8 @@ func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 		return "", http.StatusInternalServerError, fmt.Errorf("写 watch.json 失败: %w", err)
 	}
 
-	// 4) 等 App 把会话注册上来（配置热加载 3 秒一次，这里给 4 秒）
-	deadline := time.Now().Add(4 * time.Second)
+	// 4) 等 App 把会话注册上来（配置热加载 1 秒一次，这里给 6 秒）
+	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		if reg.get(id) != nil {
 			return id, http.StatusOK, nil

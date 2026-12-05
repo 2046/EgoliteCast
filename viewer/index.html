@@ -177,7 +177,7 @@ function syncCard(node, s) {
   if (node.title.textContent !== t) node.title.textContent = t;
   node.a.title = t;
 
-  const sub = s.watching ? 'Capturing' : (s.visible ? 'Click to start' : 'Window is on another Space');
+  const sub = s.watching ? 'Capturing' : (s.visible ? 'Click to start' : 'Window is minimized or on another Space');
   if (node.sub.textContent !== sub) node.sub.textContent = sub;
 
   node.badge.textContent = s.watching ? 'Live' : (s.visible ? 'Ready' : 'Away');

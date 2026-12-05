@@ -142,7 +142,7 @@ func watchConfig(path string, reg *registry, a *auth) {
 				log.Printf("已加载会话配置 %s", filepath.Clean(path))
 			}
 		}
-		time.Sleep(3 * time.Second)
+		time.Sleep(1 * time.Second)
 	}
 }
 
