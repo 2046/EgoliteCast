@@ -5,19 +5,23 @@ public struct WindowQuery {
     public var pid: Int32?
     public var bundleID: String?
     public var title: String?
+    /// 直接指定窗口 id（Space 场景：宿主已经按 bounds 认好了窗口）。
+    public var windowID: Int?
     /// 只接受在屏窗口；没有就报错，不硬采（宿主 App 用它等窗口回来）。
     public var requireOnScreen = false
 
-    public init(pid: Int32? = nil, bundleID: String? = nil, title: String? = nil) {
+    public init(pid: Int32? = nil, bundleID: String? = nil, title: String? = nil, windowID: Int? = nil) {
         self.pid = pid
         self.bundleID = bundleID
         self.title = title
+        self.windowID = windowID
     }
 
-    public var isEmpty: Bool { pid == nil && bundleID == nil && title == nil }
+    public var isEmpty: Bool { pid == nil && bundleID == nil && title == nil && windowID == nil }
 
     public var description: String {
-        [pid.map { "pid=\($0)" }, bundleID.map { "bundle=\($0)" }, title.map { "title=\($0)" }]
+        [pid.map { "pid=\($0)" }, bundleID.map { "bundle=\($0)" }, title.map { "title=\($0)" },
+         windowID.map { "window=\($0)" }]
             .compactMap { $0 }.joined(separator: " ")
     }
 }
@@ -56,6 +60,7 @@ public func listWindows(_ content: SCShareableContent) {
 func pickWindow(_ content: SCShareableContent, _ q: WindowQuery) throws -> SCWindow {
     var candidates = content.windows.filter { w in
         guard let app = w.owningApplication else { return false }
+        if let want = q.windowID, w.windowID != want { return false }
         if let pid = q.pid, app.processID != pid { return false }
         if let bid = q.bundleID, app.bundleIdentifier != bid { return false }
         if let t = q.title {

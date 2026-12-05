@@ -37,21 +37,28 @@ func fetchViewport(cdp base: URL, timeout: TimeInterval = 3) async throws -> Vie
     let session = URLSession(configuration: conf)
     defer { session.invalidateAndCancel() }
 
-    var listURL = base
-    if !listURL.path.hasSuffix("/") { listURL.appendPathComponent("") }
-    listURL.appendPathComponent("json/list")
+    // cdp 可能直接就是某个 tab 的 ws://（Space 场景），那就跳过 /json/list。
+    var wsURL: URL
+    if let scheme = base.scheme?.lowercased(), scheme == "ws" || scheme == "wss" {
+        wsURL = base
+    } else {
+        var listURL = base
+        if !listURL.path.hasSuffix("/") { listURL.appendPathComponent("") }
+        listURL.appendPathComponent("json/list")
 
-    let (data, _) = try await session.data(from: listURL)
-    let targets: [CDPTarget]
-    do {
-        targets = try JSONDecoder().decode([CDPTarget].self, from: data)
-    } catch {
-        throw CDPLiteError.list("\(error)")
-    }
-    guard let target = targets.first(where: { $0.type == "page" && $0.webSocketDebuggerUrl != nil }),
-          let wsString = target.webSocketDebuggerUrl,
-          let wsURL = URL(string: wsString) else {
-        throw CDPLiteError.noTarget
+        let (data, _) = try await session.data(from: listURL)
+        let targets: [CDPTarget]
+        do {
+            targets = try JSONDecoder().decode([CDPTarget].self, from: data)
+        } catch {
+            throw CDPLiteError.list("\(error)")
+        }
+        guard let target = targets.first(where: { $0.type == "page" && $0.webSocketDebuggerUrl != nil }),
+              let wsString = target.webSocketDebuggerUrl,
+              let resolved = URL(string: wsString) else {
+            throw CDPLiteError.noTarget
+        }
+        wsURL = resolved
     }
 
     let task = session.webSocketTask(with: wsURL)

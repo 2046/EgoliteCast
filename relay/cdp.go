@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,15 @@ type cdpClient struct {
 }
 
 func dialCDP(base string) (*cdpClient, cdpTarget, error) {
+	// 直接给了 ws:// 就不去读 /json/list：Space 场景下采集连的就是某个 tab 的 ws。
+	if strings.HasPrefix(base, "ws://") || strings.HasPrefix(base, "wss://") {
+		c, err := dialWS(base)
+		if err != nil {
+			return nil, cdpTarget{}, fmt.Errorf("连接 CDP 失败: %w", err)
+		}
+		return c, cdpTarget{WS: base}, nil
+	}
+
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(base + "/json/list")
 	if err != nil {
@@ -70,6 +80,22 @@ func dialCDP(base string) (*cdpClient, cdpTarget, error) {
 	}
 	go c.readLoop()
 	return c, *picked, nil
+}
+
+// dialWS 直接连一个 CDP WebSocket（页面级或浏览器级都行）。
+func dialWS(wsURL string) (*cdpClient, error) {
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	c := &cdpClient{conn: conn, pending: make(map[int64]chan json.RawMessage)}
+	go c.readLoop()
+	return c, nil
+}
+
+func (c *cdpClient) close() {
+	c.closed.Store(true)
+	_ = c.conn.Close()
 }
 
 func (c *cdpClient) readLoop() {

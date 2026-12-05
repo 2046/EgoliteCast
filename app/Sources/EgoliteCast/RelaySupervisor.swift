@@ -25,6 +25,14 @@ final class RelaySupervisor {
             ?? base.appendingPathComponent("viewer")
     }
 
+    /// 首页 Space 列表要枚举 ego 的窗口，relay 需要知道 CDP 地址。
+    private var cdpBase: String {
+        if let cdp = config.sessions.compactMap({ $0.cdp }).first(where: { $0.hasPrefix("http") }) {
+            return cdp
+        }
+        return "http://127.0.0.1:9333"
+    }
+
     var viewerURL: URL {
         URL(string: "http://\(config.listen)/") ?? URL(string: "http://127.0.0.1:8787/")!
     }
@@ -46,6 +54,7 @@ final class RelaySupervisor {
             "-authn", config.authn,
             "-sessions", Home.relaySessions.path,
             "-socket", Home.socket.path,
+            "-cdp-base", cdpBase,
         ]
         p.standardOutput = logHandle()
         p.standardError = logHandle()

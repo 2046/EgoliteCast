@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -65,6 +66,11 @@ func (r *registry) ensure(id, account, cdpURL string) *session {
 	if s, ok := r.sessions[id]; ok {
 		if account != "" {
 			s.account = account
+		}
+		// 采集先连上时会用空 cdp 建会话；配置热加载后要把地址补上。
+		if cdpURL != "" && s.cdpURL != cdpURL {
+			s.cdpURL = cdpURL
+			s.startCDP()
 		}
 		return s
 	}
@@ -162,16 +168,23 @@ func handleSessions(reg *registry, a *auth) http.HandlerFunc {
 func handlePreview(reg *registry, a *auth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/preview/")
-		s := reg.get(id)
-		if s == nil {
-			http.NotFound(w, r)
-			return
+		var jpeg []byte
+		var err error
+		if s := reg.get(id); s != nil {
+			// 已注册的会话：老路径不变
+			if !a.canView(r, s) {
+				http.Error(w, "没有权限", http.StatusForbidden)
+				return
+			}
+			jpeg, err = s.preview()
+		} else {
+			// 还没起采集的 Space：直连活动 tab 截图
+			jpeg, err = spacePreview(reg, id)
+			if errors.Is(err, errNoSpace) {
+				http.NotFound(w, r)
+				return
+			}
 		}
-		if !a.canView(r, s) {
-			http.Error(w, "没有权限", http.StatusForbidden)
-			return
-		}
-		jpeg, err := s.preview()
 		if err != nil {
 			w.Header().Set("Cache-Control", "max-age=3")
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -181,6 +194,61 @@ func handlePreview(reg *registry, a *auth) http.HandlerFunc {
 		w.Header().Set("Content-Length", fmt.Sprint(len(jpeg)))
 		w.Header().Set("Cache-Control", "max-age=3")
 		w.Write(jpeg)
+	}
+}
+
+// handleSpaces 列出「可投送的任务」：一个浏览器窗口 = 一个 Space = 一张卡。
+func handleSpaces(reg *registry) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cards, err := spacesFor(reg, false)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		// 带上当前是否已经在采（观众端据此显示状态）
+		out := make([]map[string]any, 0, len(cards))
+		for _, c := range cards {
+			row := map[string]any{
+				"id":       c.ID,
+				"windowId": c.WindowID,
+				"title":    c.Title,
+				"url":      c.URL,
+				"targetId": c.TargetID,
+				"visible":  c.Visible,
+			}
+			if s := reg.get(c.ID); s != nil {
+				row["watching"] = s.capture.Load()
+			} else {
+				row["watching"] = false
+			}
+			out = append(out, row)
+		}
+		w.Header().Set("content-type", "application/json")
+		w.Header().Set("cache-control", "no-store")
+		json.NewEncoder(w).Encode(out)
+	}
+}
+
+// handleWatch 点卡片之后调用：激活窗口、写请求文件、等 App 把会话注册上来。
+func handleWatch(reg *registry, a *auth, socketPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "只接受 POST", http.StatusMethodNotAllowed)
+			return
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/watch/")
+		if id == "" {
+			http.NotFound(w, r)
+			return
+		}
+		spaceID, code, err := startWatch(reg, socketPath, id)
+		w.Header().Set("content-type", "application/json")
+		if err != nil {
+			w.WriteHeader(code)
+			json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": spaceID})
 	}
 }
 
@@ -427,10 +495,13 @@ func main() {
 	authnMode := flag.String("authn", "none", "身份模式：none | whois | capability")
 	sessionID := flag.String("session", "s1", "单会话模式下的会话 id")
 	cdpURL := flag.String("cdp", "", "单会话模式下的 CDP 地址")
+	cdpBase := flag.String("cdp-base", "", "ego lite 的 CDP 地址，用于枚举 Space（/spaces）")
 	flag.Parse()
 
 	// App 重启或被 kill 后，别把 relay 留成占着端口的孤儿。
 	go watchParent()
+
+	cdpBaseOverride = normalizeCDPBase(*cdpBase)
 
 	reg := newRegistry()
 	authn := newAuth(*authnMode)
@@ -455,6 +526,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/sessions", handleSessions(reg, authn))
 	mux.HandleFunc("/preview/", handlePreview(reg, authn))
+	mux.HandleFunc("/spaces", handleSpaces(reg))
+	mux.HandleFunc("/watch/", handleWatch(reg, authn, *socketPath))
 	mux.HandleFunc("/health", handleHealth(reg))
 	mux.HandleFunc("/offer", handleOffer(reg, authn))
 	mux.HandleFunc("/s/", func(w http.ResponseWriter, r *http.Request) {

@@ -4,7 +4,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private var config: AppConfig
     private let relay: RelaySupervisor
-    private let runners: [SessionRunner]
+    private var runners: [SessionRunner]
     private let menu = NSMenu()
 
     init(config: AppConfig, relay: RelaySupervisor, runners: [SessionRunner]) {
@@ -23,6 +23,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         menu.delegate = self
         statusItem.menu = menu
+    }
+
+    /// 采集会话是按需起来的（观众点卡片），起来了就把菜单里的列表换掉。
+    func setRunners(_ list: [SessionRunner]) {
+        runners = list
     }
 
     /// 点 Dock 图标时把状态栏菜单弹出来（没有其它窗口可显时用这个给反馈）。

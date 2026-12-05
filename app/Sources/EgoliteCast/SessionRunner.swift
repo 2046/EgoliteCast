@@ -18,11 +18,15 @@ final class SessionRunner {
     private(set) var snapshot: CaptureSnapshot?
     var onUpdate: (() -> Void)?
 
-    init(config: SessionConfig, socketPath: String, defaultBundleID: String) {
+    /// 直接指定窗口 id（Space 场景由宿主按 bounds 认好窗口）。
+    private let pinnedWindowID: Int?
+
+    init(config: SessionConfig, socketPath: String, defaultBundleID: String, windowID: Int? = nil) {
         self.config = config
         self.socketPath = socketPath
         self.defaultBundleID = defaultBundleID
         self.profileRaw = config.profile
+        self.pinnedWindowID = windowID
     }
 
     /// 当前生效的档位（sharp / smooth）。
@@ -117,16 +121,23 @@ final class SessionRunner {
 
     /// 优先用 CDP 端口对应的进程 pid；找不到就按 bundle id 选窗口。
     private func target() -> (WindowQuery, Int32?) {
+        if let w = pinnedWindowID {
+            var q = WindowQuery(pid: config.pid, windowID: w)
+            q.requireOnScreen = false
+            return (q, config.pid)
+        }
         if let p = config.pid {
             return (WindowQuery(pid: p), p)
         }
-        if let cdp = config.cdp, let port = URL(string: cdp)?.port, let p = pidForPort(port) {
+        if let cdp = config.cdp, let port = URL(string: cdp)?.port,
+           let p = SessionRunner.pidForPort(port) {
             return (WindowQuery(pid: p), p)
         }
         return (WindowQuery(bundleID: config.bundleID ?? defaultBundleID), nil)
     }
 
-    private func pidForPort(_ port: Int) -> Int32? {
+    /// 按监听端口找进程 pid（宿主要用它定位 ego lite）。
+    static func pidForPort(_ port: Int) -> Int32? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         p.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"]
