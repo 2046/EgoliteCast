@@ -1,0 +1,362 @@
+// 观看端的「连接 + 输入」：WebRTC 收流、data channel、指针/滚轮/键盘/IME/剪贴板。
+//
+// 页面只负责 UI（统计面板、右键菜单、浮层、剪贴板浮层），这里不碰页面结构，
+// 只往传入的 video / ime / status 上挂东西。session.html 和首页浮层共用这一个模块。
+
+const KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'Delete',
+  'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End',
+  'PageUp', 'PageDown']);
+
+/// CDP 的修饰键位掩码：Alt=1、Ctrl=2、Meta=4、Shift=8。
+function modBits(e) {
+  return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+}
+
+/// 同步复制：观众页多半是普通 HTTP（非安全上下文），浏览器根本不给 navigator.clipboard，
+/// 而 execCommand('copy') 必须在按键手势里同步调用，所以用临时 textarea。
+function copyTextSync(text, focusEl) {
+  if (!text) return false;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (err) {
+    ok = false;
+  }
+  ta.remove();
+  if (focusEl && focusEl.focus) focusEl.focus({ preventScroll: true });
+  return ok;
+}
+
+export function createSessionClient({
+  id,
+  video,
+  ime,
+  status = null,
+  onStats = null,
+  onClipboard = null,
+  panelsSelector = '#panel, #menu, #clip',
+  skipKeys = new Set(),
+}) {
+  let pc = null;
+  let dc = null;
+  let seq = 0;
+  let composing = false;
+  /// compositionend 刚提交的那段文字，用来挡住浏览器随后可能补发的重复 input。
+  const lastCommit = { text: '', at: 0 };
+  let lastMove = 0;
+  let hostStats = null;
+  /// 远端页面的选区文字缓存：⌘C 复制的是这份缓存（手势内没法等回传）。
+  let lastSelection = '';
+  /// ⌘C 走了「先请求再复制」的兜底路径时置 true，回传到达后交给页面处理。
+  let awaitingCopy = false;
+  let closed = false;
+
+  function setStatus(text) {
+    if (!status) return;
+    if (typeof status === 'function') {
+      status(text);
+      return;
+    }
+    status.textContent = text;
+    status.style.display = text ? '' : 'none';
+  }
+
+  // 短暂提示，用完把原来的状态文字还回去，别把连接状态抹掉。
+  let flashTimer = null;
+  function flash(text) {
+    if (typeof status === 'function') {
+      status(text);
+      return;
+    }
+    const prev = status ? status.textContent : '';
+    setStatus(text);
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      if (status && status.textContent === text) setStatus(prev);
+    }, 1500);
+  }
+
+  function send(event) {
+    if (!dc || dc.readyState !== 'open') return;
+    event.v = 0;
+    event.seq = ++seq;
+    event.t = new Date().toISOString();
+    dc.send(JSON.stringify(event));
+  }
+
+  function streamReady() {
+    return !!dc && dc.readyState === 'open';
+  }
+
+  // 视频是 object-fit: contain，要把指针位置换算到视频内容区内。
+  function normPoint(clientX, clientY) {
+    const r = video.getBoundingClientRect();
+    const vw = video.videoWidth || 1;
+    const vh = video.videoHeight || 1;
+    const scale = Math.min(r.width / vw, r.height / vh);
+    const cw = vw * scale;
+    const ch = vh * scale;
+    const ox = r.left + (r.width - cw) / 2;
+    const oy = r.top + (r.height - ch) / 2;
+    const x = (clientX - ox) / cw;
+    const y = (clientY - oy) / ch;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return { x, y };
+  }
+
+  /// 在视频外就 clamp 到最近的边：鼠标落在 letterbox 黑边上滚轮也能带动远端页面。
+  function normPointClamped(clientX, clientY) {
+    const r = video.getBoundingClientRect();
+    const vw = video.videoWidth || 1;
+    const vh = video.videoHeight || 1;
+    const scale = Math.min(r.width / vw, r.height / vh);
+    const cw = vw * scale;
+    const ch = vh * scale;
+    const ox = r.left + (r.width - cw) / 2;
+    const oy = r.top + (r.height - ch) / 2;
+    const x = Math.min(1, Math.max(0, (clientX - ox) / cw));
+    const y = Math.min(1, Math.max(0, (clientY - oy) / ch));
+    return { x, y };
+  }
+
+  // --- 指针 ---
+
+  function onPointerDown(e) {
+    if (e.button === 2) return; // 右键交给页面的菜单
+    e.preventDefault();
+    ime.focus({ preventScroll: true });
+    const p = normPoint(e.clientX, e.clientY);
+    if (!p) return;
+    const button = e.button === 1 ? 'middle' : 'left';
+    send({ type: 'pointer.click', x: p.x, y: p.y, button, count: 1 });
+  }
+
+  // 指针抬起：远端的选区刚刚定下来（拖选结束，或点击改了插入点），刷新一次缓存。
+  function onPointerUp() {
+    if (!streamReady()) return;
+    send({ type: 'clipboard.copy' });
+  }
+
+  function onPointerMove(e) {
+    const now = performance.now();
+    if (now - lastMove < 33) return;
+    lastMove = now;
+    const p = normPoint(e.clientX, e.clientY);
+    if (!p) return;
+    send({ type: 'pointer.move', x: p.x, y: p.y });
+  }
+
+  // 滚轮挂在 document 上（不只是 <video>）：黑边也能滚。面板自己需要滚动时放行。
+  function onWheel(e) {
+    if (panelsSelector && e.target instanceof Element && e.target.closest(panelsSelector)) return;
+    e.preventDefault();
+    const p = normPointClamped(e.clientX, e.clientY);
+    send({ type: 'pointer.wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
+  }
+
+  // --- 键盘 / IME / 粘贴 ---
+
+  function onKeyDown(e) {
+    // 组合过程中（拼音还没上屏）的 Backspace / Enter / Esc 都是给输入法用的，
+    // 不能转发到远端：否则会删掉远端的字、或让远端表单提前提交。
+    if (e.isComposing || composing) return;
+
+    // 页面自己要处理的键（比如首页浮层的 Esc）就不转发。
+    if (skipKeys.has(e.key)) return;
+
+    // ⌘/Ctrl 组合：全选、复制、粘贴。macOS 看 metaKey，Windows 看 ctrlKey。
+    const optLike = (e.metaKey || e.ctrlKey) && !e.altKey;
+    if (optLike) {
+      const k = e.key.length === 1 ? e.key.toLowerCase() : '';
+      if (k === 'a') {
+        e.preventDefault();  // 别让观众页自己全选
+        send({ type: 'key', key: 'a', action: 'press', modifiers: modBits(e) });
+        // 全选生效后把缓存刷一遍，接着按 ⌘C 才能同步复制。
+        setTimeout(() => send({ type: 'clipboard.copy' }), 150);
+        return;
+      }
+      if (k === 'c') {
+        e.preventDefault();
+        // 缓存里已经有远端选区 → 同步复制，不弹任何东西。
+        if (copyTextSync(lastSelection, ime)) {
+          flash('Copied to clipboard');
+          return;
+        }
+        // 缓存是空的（或同步复制失败）→ 请 relay 取一次，回传后再交给页面。
+        awaitingCopy = true;
+        send({ type: 'clipboard.copy' });
+        return;
+      }
+      if (k === 'v') {
+        // 不 preventDefault：让浏览器发起粘贴，走 paste 事件统一处理。
+        return;
+      }
+    }
+
+    if (!KEYS.has(e.key)) return;
+    e.preventDefault();
+    send({ type: 'key', key: e.key, action: 'press', modifiers: modBits(e) });
+  }
+
+  // ⌘V / Ctrl+V：浏览器把内容放进 textarea 前先截下来，按 text.insert 发给远端。
+  function onPaste(e) {
+    const text = e.clipboardData ? e.clipboardData.getData('text') : '';
+    e.preventDefault();
+    if (text) send({ type: 'text.insert', text, commit: true });
+  }
+
+  function onCompositionStart() { composing = true; }
+
+  function onCompositionEnd(e) {
+    composing = false;
+    const text = e.data || '';
+    if (text) {
+      send({ type: 'text.insert', text, commit: true });
+      lastCommit.text = text;
+      lastCommit.at = performance.now();
+    }
+    ime.value = '';
+  }
+
+  function onInput(e) {
+    if (composing || e.isComposing) return;
+    const value = ime.value;
+    if (!value) return;
+    ime.value = '';
+    // compositionend 之后（Safari 尤其）浏览器可能再补一次 input，内容与刚提交的一致，
+    // 直接丢掉；给 150ms 窗口是为了不误伤紧接着的、真的相同的输入。
+    if (value === lastCommit.text && performance.now() - lastCommit.at < 150) return;
+    send({ type: 'text.insert', text: value, commit: true });
+  }
+
+  // --- 连接 ---
+
+  async function waitIce(conn, timeoutMs = 3000) {
+    if (conn.iceGatheringState === 'complete') return;
+    await new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(done, timeoutMs);
+      conn.addEventListener('icegatheringstatechange', () => {
+        if (conn.iceGatheringState === 'complete') done();
+      });
+    });
+  }
+
+  async function start() {
+    if (!id) {
+      setStatus('Missing session id');
+      return null;
+    }
+
+    pc = new RTCPeerConnection({ iceServers: [] });
+    pc.addTransceiver('video', { direction: 'recvonly' });
+
+    dc = pc.createDataChannel('input', { ordered: true });
+    dc.onopen = () => {
+      document.body.classList.add('controlling');
+      // 接管后让输入框拿到焦点，键盘和粘贴都落在它身上。
+      ime.focus({ preventScroll: true });
+    };
+    dc.onclose = () => { document.body.classList.remove('controlling'); };
+    dc.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'stats') {
+          hostStats = msg;
+          if (onStats) onStats(msg);
+        } else if (msg.type === 'clipboard.text') {
+          // 空字符串也要存：那是「远端现在没有选区」，用来清掉旧内容。
+          lastSelection = msg.text || '';
+          if (awaitingCopy) {
+            awaitingCopy = false;
+            if (onClipboard) onClipboard(lastSelection);
+          }
+        }
+      } catch (err) {}
+    };
+
+    pc.ontrack = (event) => {
+      if (closed) return;
+      video.srcObject = event.streams[0];
+      setStatus('');
+    };
+    pc.onconnectionstatechange = () => {
+      setStatus(pc && pc.connectionState === 'connected' ? '' : (pc ? pc.connectionState : ''));
+    };
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitIce(pc);
+
+    const res = await fetch('/offer?session=' + encodeURIComponent(id), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sdp: pc.localDescription.sdp }),
+    });
+    if (!res.ok) {
+      setStatus('Signaling failed ' + res.status);
+      return null;
+    }
+    const { sdp } = await res.json();
+    await pc.setRemoteDescription({ type: 'answer', sdp });
+
+    video.play().catch(() => setStatus('Click the video to start playback'));
+    return pc;
+  }
+
+  video.addEventListener('pointerdown', onPointerDown);
+  video.addEventListener('pointerup', onPointerUp);
+  video.addEventListener('pointermove', onPointerMove);
+  document.addEventListener('wheel', onWheel, { passive: false });
+  ime.addEventListener('keydown', onKeyDown);
+  ime.addEventListener('paste', onPaste);
+  ime.addEventListener('compositionstart', onCompositionStart);
+  ime.addEventListener('compositionend', onCompositionEnd);
+  ime.addEventListener('input', onInput);
+
+  function close() {
+    closed = true;
+    video.removeEventListener('pointerdown', onPointerDown);
+    video.removeEventListener('pointerup', onPointerUp);
+    video.removeEventListener('pointermove', onPointerMove);
+    document.removeEventListener('wheel', onWheel, { passive: false });
+    ime.removeEventListener('keydown', onKeyDown);
+    ime.removeEventListener('paste', onPaste);
+    ime.removeEventListener('compositionstart', onCompositionStart);
+    ime.removeEventListener('compositionend', onCompositionEnd);
+    ime.removeEventListener('input', onInput);
+    clearTimeout(flashTimer);
+    try { if (dc) dc.close(); } catch (err) {}
+    try { if (pc) pc.close(); } catch (err) {}
+    dc = null;
+    pc = null;
+    try { video.srcObject = null; } catch (err) {}
+    document.body.classList.remove('controlling');
+  }
+
+  const ready = start().catch((err) => {
+    setStatus(String(err));
+    return null;
+  });
+
+  return {
+    ready,
+    close,
+    send,
+    get pc() { return pc; },
+    get dc() { return dc; },
+    get seq() { return seq; },
+    get hostStats() { return hostStats; },
+    get lastSelection() { return lastSelection; },
+  };
+}

@@ -568,6 +568,12 @@ func main() {
 	mux.HandleFunc("/unwatch/", handleUnwatch(*socketPath))
 	mux.HandleFunc("/health", handleHealth(reg))
 	mux.HandleFunc("/offer", handleOffer(reg, authn))
+	// 共享的观看端模块：只放这一个文件，不开放整个 viewer 目录。
+	mux.HandleFunc("/session-client.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "text/javascript; charset=utf-8")
+		w.Header().Set("cache-control", "no-cache")
+		http.ServeFile(w, r, filepath.Join(*webDir, "session-client.js"))
+	})
 	mux.HandleFunc("/s/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/s/")
 		s := reg.get(id)

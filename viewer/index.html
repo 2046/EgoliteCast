@@ -76,7 +76,7 @@
   .sub.error { color: #fca5a5; }
   .empty { color: #8e8e93; }
 
-  /* 全屏浮层：半透明黑底 + 居中面板，里面用 iframe 承载实时页 */
+  /* 全屏浮层：半透明黑底 + 居中面板，里面直接放 video（不再用 iframe） */
   #overlay {
     position: fixed; inset: 0; z-index: 50;
     background: rgba(0, 0, 0, .62);
@@ -106,8 +106,21 @@
     cursor: pointer; padding: 2px 4px; line-height: 1;
   }
   #overlay .bar button:hover { color: #e5e7eb; }
-  #overlay .body { flex: 1; min-height: 0; background: #111; }
-  #overlay iframe { width: 100%; height: 100%; border: 0; display: block; background: #111; }
+  #overlay .body { flex: 1; min-height: 0; background: #111; position: relative; }
+  #overlay video {
+    width: 100%; height: 100%; object-fit: contain; background: #111; display: block;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+  }
+  #overlay textarea.ime {
+    position: absolute; left: 0; bottom: 0; width: 1px; height: 1px;
+    opacity: 0; border: 0; padding: 0; resize: none;
+  }
+  #overlay .status {
+    position: absolute; inset: auto 0 18px 0; text-align: center;
+    font: 13px/1.6 -apple-system, system-ui, sans-serif; color: #bbb;
+    pointer-events: none;
+  }
+  #overlay .status[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -126,6 +139,8 @@
 <p id="empty" class="empty" hidden>No spaces yet. Open a window in ego lite and this page will list it.</p>
 
 <script type="module">
+import { createSessionClient } from '/session-client.js';
+
 const grid = document.getElementById('grid');
 const emptyEl = document.getElementById('empty');
 const overlay = document.getElementById('overlay');
@@ -224,30 +239,76 @@ async function start(node) {
   }
 }
 
-/// 打开浮层：iframe 加载 /s/<id>，不跳页（跳页会踩 bfcache 恢复成 disabled 的坑）。
+/// 打开浮层：直接在浮层里建 video + 隐藏输入框 + 状态行，用同一个 session-client 模块接流。
+/// 用 iframe 的老做法已经去掉：Esc 不会再被 iframe 吃掉。
 function openOverlay(id, title) {
-  // 每次开都新建一个 iframe：关的时候直接把它摘掉，WebRTC/DataChannel 一定断干净。
-  const frame = document.createElement('iframe');
-  frame.allow = 'autoplay; fullscreen';
-  frame.title = 'Live view';
-  frame.src = '/s/' + encodeURIComponent(id);
-  overlayBody.append(frame);
-  current = { id, title, frame };
+  const video = document.createElement('video');
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = true;
+
+  const ime = document.createElement('textarea');
+  ime.className = 'ime';
+  ime.autocapitalize = 'off';
+  ime.autocomplete = 'off';
+  ime.spellcheck = false;
+
+  const statusLine = document.createElement('div');
+  statusLine.className = 'status';
+  statusLine.hidden = true;
+
+  overlayBody.append(video, ime, statusLine);
+
+  const client = createSessionClient({
+    id,
+    video,
+    ime,
+    status: (text) => {
+      statusLine.textContent = text;
+      statusLine.hidden = !text;
+    },
+    // 首页浮层没有统计面板，统计消息直接丢掉。
+    onStats: null,
+    onClipboard: (text) => copyFromHost(text, statusLine),
+    skipKeys: new Set(['Escape']),   // Esc 留给浮层自己关
+    panelsSelector: '',
+  });
+
+  current = { id, title, video, ime, client };
   overlayTitle.textContent = title;
   overlay.hidden = false;
   // 下一帧再加 show，保证过渡生效
   requestAnimationFrame(() => overlay.classList.add('show'));
 }
 
-/// 关浮层：先把 iframe 指向 about:blank（WebRTC/DataChannel 立刻断），再移除，然后通知 relay 停采。
+/// 浮层里的「复制远端选区」：能写就写，写不了给一句提示（没有统计/剪贴板浮层可用）。
+async function copyFromHost(text, statusLine) {
+  const say = (msg) => {
+    statusLine.textContent = msg;
+    statusLine.hidden = !msg;
+    setTimeout(() => { if (statusLine.textContent === msg) statusLine.hidden = true; }, 1500);
+  };
+  if (!text) { say('Nothing selected on host'); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      say('Copied to clipboard');
+      return;
+    } catch (err) {
+      // 落到提示
+    }
+  }
+  say('Copy blocked by the browser — open the session page to copy manually');
+}
+
+/// 关浮层：先 client.close()（关 pc/dc、解绑监听、清 srcObject），再移除元素，然后通知 relay 停采。
 function closeOverlay() {
   const cur = current;
   current = null;
   overlay.classList.remove('show');
   overlay.hidden = true;
-  if (cur && cur.frame) {
-    try { cur.frame.src = 'about:blank'; } catch (err) {}
-    cur.frame.remove();
+  if (cur && cur.client) {
+    try { cur.client.close(); } catch (err) {}
   }
   overlayBody.replaceChildren();
   if (cur) {

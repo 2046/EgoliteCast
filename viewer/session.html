@@ -118,6 +118,8 @@
 </div>
 
 <script type="module">
+import { createSessionClient } from '/session-client.js';
+
 const video = document.getElementById('v');
 const statusEl = document.getElementById('status');
 const ime = document.getElementById('ime');
@@ -129,191 +131,17 @@ const clipText = document.getElementById('clipText');
 
 const sid = decodeURIComponent(location.pathname.replace(/^\/s\//, '').replace(/\/$/, ''));
 
-let pc = null;
-let dc = null;
-let seq = 0;
-let composing = false;
-/// compositionend 刚提交的那段文字，用来挡住浏览器随后可能补发的重复 input。
-const lastCommit = { text: '', at: 0 };
-let lastMove = 0;
-let hostStats = null;
 let panelOpen = false;
-/// 滚轮处理要用：面板开着时让面板自己滚。
-const currentPanel = document.getElementById('panel');
-/// 远端页面的选区文字缓存。execCommand('copy') 必须在按键手势里同步调用，
-/// 所以按 ⌘C 时复制的是这份缓存，而不是等 relay 回传。
-let lastSelection = '';
-/// ⌘C 走了「先请求再复制」的兜底路径时置 true，回传到达后要真正写剪贴板。
-let awaitingCopy = false;
+/// 统计消息由 client 回调进来，面板渲染用它。
+let hostStats = null;
 
+// --- 悬浮提示 ---
+
+let flashTimer = null;
 function show(text) {
   statusEl.textContent = text;
   statusEl.style.display = text ? '' : 'none';
 }
-
-function send(event) {
-  if (!dc || dc.readyState !== 'open') return;
-  event.v = 0;
-  event.seq = ++seq;
-  event.t = new Date().toISOString();
-  dc.send(JSON.stringify(event));
-}
-
-// 视频是 object-fit: contain，要把指针位置换算到视频内容区内。
-function normPoint(clientX, clientY) {
-  const r = video.getBoundingClientRect();
-  const vw = video.videoWidth || 1;
-  const vh = video.videoHeight || 1;
-  const scale = Math.min(r.width / vw, r.height / vh);
-  const cw = vw * scale;
-  const ch = vh * scale;
-  const ox = r.left + (r.width - cw) / 2;
-  const oy = r.top + (r.height - ch) / 2;
-  const x = (clientX - ox) / cw;
-  const y = (clientY - oy) / ch;
-  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
-  return { x, y };
-}
-
-video.addEventListener('pointerdown', (e) => {
-  if (e.button === 2) return; // 右键交给 contextmenu 处理
-  e.preventDefault();
-  ime.focus({ preventScroll: true });
-  const p = normPoint(e.clientX, e.clientY);
-  if (!p) return;
-  const button = e.button === 1 ? 'middle' : 'left';
-  send({ type: 'pointer.click', x: p.x, y: p.y, button, count: 1 });
-});
-
-// 指针抬起：远端的选区刚刚定下来（拖选结束，或点击改了插入点），刷新一次缓存。
-video.addEventListener('pointerup', () => {
-  if (!dc || dc.readyState !== 'open') return;
-  send({ type: 'clipboard.copy' });
-});
-
-// 右键：开本地面板菜单，不转发给远端页面。
-video.addEventListener('contextmenu', (e) => {
-  e.preventDefault();
-  openMenu(e.clientX, e.clientY);
-});
-
-video.addEventListener('pointermove', (e) => {
-  const now = performance.now();
-  if (now - lastMove < 33) return;
-  lastMove = now;
-  const p = normPoint(e.clientX, e.clientY);
-  if (!p) return;
-  send({ type: 'pointer.move', x: p.x, y: p.y });
-});
-
-/// 把页面坐标换算成视频内的归一化坐标；在视频外就 clamp 到最近的边，
-/// 这样鼠标落在 letterbox 黑边上滚轮也能带动远端页面。
-function normPointClamped(clientX, clientY) {
-  const r = video.getBoundingClientRect();
-  const vw = video.videoWidth || 1;
-  const vh = video.videoHeight || 1;
-  const scale = Math.min(r.width / vw, r.height / vh);
-  const cw = vw * scale;
-  const ch = vh * scale;
-  const ox = r.left + (r.width - cw) / 2;
-  const oy = r.top + (r.height - ch) / 2;
-  const x = Math.min(1, Math.max(0, (clientX - ox) / cw));
-  const y = Math.min(1, Math.max(0, (clientY - oy) / ch));
-  return { x, y };
-}
-
-// 滚轮挂在整个页面上（不只是 <video>）：黑边、浮动面板外的地方都能滚。
-// 面板自己需要滚动时放行，交给浏览器处理。
-document.addEventListener('wheel', (e) => {
-  if (currentPanel && e.target instanceof Element && e.target.closest('#panel, #menu, #clip')) return;
-  e.preventDefault();
-  const p = normPointClamped(e.clientX, e.clientY);
-  send({ type: 'pointer.wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
-}, { passive: false });
-
-const KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'Delete',
-  'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End',
-  'PageUp', 'PageDown']);
-
-// CDP 的修饰键位掩码：Alt=1、Ctrl=2、Meta=4、Shift=8。
-function modBits(e) {
-  return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
-}
-
-ime.addEventListener('keydown', (e) => {
-  // 组合过程中（拼音还没上屏）的 Backspace / Enter / Esc 都是给输入法用的，
-  // 不能转发到远端：否则会删掉远端的字、或让远端表单提前提交。
-  if (e.isComposing || composing) return;
-
-  // ⌘/Ctrl 组合：全选、复制、粘贴。macOS 看 metaKey，Windows 看 ctrlKey。
-  const optLike = (e.metaKey || e.ctrlKey) && !e.altKey;
-  if (optLike) {
-    const k = e.key.length === 1 ? e.key.toLowerCase() : '';
-    if (k === 'a') {
-      e.preventDefault();  // 别让观众页自己全选
-      send({ type: 'key', key: 'a', action: 'press', modifiers: modBits(e) });
-      // 全选生效后把缓存刷一遍，接着按 ⌘C 才能同步复制。
-      setTimeout(() => send({ type: 'clipboard.copy' }), 150);
-      return;
-    }
-    if (k === 'c') {
-      e.preventDefault();
-      // 缓存里已经有远端选区 → 同步复制，不弹任何东西。
-      if (copyTextSync(lastSelection)) {
-        flash('Copied to clipboard');
-        return;
-      }
-      // 缓存是空的（或同步复制失败）→ 请 relay 取一次，回传后再试。
-      awaitingCopy = true;
-      send({ type: 'clipboard.copy' });
-      return;
-    }
-    if (k === 'v') {
-      // 不 preventDefault：让浏览器发起粘贴，走下面的 paste 事件统一处理。
-      return;
-    }
-  }
-
-  if (!KEYS.has(e.key)) return;
-  e.preventDefault();
-  send({ type: 'key', key: e.key, action: 'press', modifiers: modBits(e) });
-});
-
-// ⌘V / Ctrl+V：浏览器把内容放进 #ime 前先截下来，按 text.insert 发给远端，
-// 避免走 input 那条路时整段文本被当成一次输入、也避免本机 textarea 里堆积内容。
-ime.addEventListener('paste', (e) => {
-  const text = e.clipboardData ? e.clipboardData.getData('text') : '';
-  e.preventDefault();
-  if (text) send({ type: 'text.insert', text, commit: true });
-});
-
-ime.addEventListener('compositionstart', () => { composing = true; });
-ime.addEventListener('compositionend', (e) => {
-  composing = false;
-  const text = e.data || '';
-  if (text) {
-    send({ type: 'text.insert', text, commit: true });
-    lastCommit.text = text;
-    lastCommit.at = performance.now();
-  }
-  ime.value = '';
-});
-
-ime.addEventListener('input', (e) => {
-  if (composing || e.isComposing) return;
-  const value = ime.value;
-  if (!value) return;
-  ime.value = '';
-  // compositionend 之后（Safari 尤其）浏览器可能再补一次 input，内容与刚提交的一致，
-  // 直接丢掉；给 150ms 窗口是为了不误伤紧接着的、真的相同的输入。
-  if (value === lastCommit.text && performance.now() - lastCommit.at < 150) return;
-  send({ type: 'text.insert', text: value, commit: true });
-});
-
-// --- 远端剪贴板 ---
-
-// 短暂提示，用完把原来的状态文字还回去，别把连接状态抹掉。
-let flashTimer = null;
 function flash(text) {
   const prev = statusEl.textContent;
   show(text);
@@ -321,31 +149,7 @@ function flash(text) {
   flashTimer = setTimeout(() => show(statusEl.textContent === text ? prev : statusEl.textContent), 1500);
 }
 
-// 同步复制：观众页多半是普通 HTTP（非安全上下文），这种情况下浏览器根本不给
-// navigator.clipboard，而且 execCommand('copy') 必须在按键手势里同步调用，
-// 所以用临时 textarea + execCommand。返回 true 表示已经复制成功。
-function copyTextSync(text) {
-  if (!text) return false;
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.setAttribute('readonly', '');
-  ta.style.position = 'fixed';
-  ta.style.left = '-9999px';
-  ta.style.top = '0';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
-  ta.setSelectionRange(0, text.length);
-  let ok = false;
-  try {
-    ok = document.execCommand('copy');
-  } catch (err) {
-    ok = false;
-  }
-  ta.remove();
-  ime.focus({ preventScroll: true });
-  return ok;
-}
+// --- 剪贴板浮层（兜底） ---
 
 // 兜底路径：relay 回传的选区。安全上下文里可以直接 writeText；
 // 否则（或写入失败）弹浮层让人手动复制，别静默失败。
@@ -374,6 +178,18 @@ function closeClip() {
 }
 
 document.getElementById('closeClip').addEventListener('click', closeClip);
+
+// --- 连接 + 输入：都交给共享模块 ---
+
+const client = createSessionClient({
+  id: sid,
+  video,
+  ime,
+  status: statusEl,
+  panelsSelector: '#panel, #menu, #clip',
+  onStats: (msg) => { hostStats = msg; },
+  onClipboard: (text) => { applyClipboard(text); },
+});
 
 // --- 统计面板 ---
 
@@ -405,6 +221,12 @@ function closeMenu() {
   if (menu.hidden) return;
   menu.hidden = true;
 }
+
+// 右键：开本地面板菜单，不转发给远端页面。
+video.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  openMenu(e.clientX, e.clientY);
+});
 
 menu.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-act]');
@@ -443,6 +265,7 @@ document.addEventListener('keydown', (e) => {
 });
 window.addEventListener('blur', closeMenu);
 window.addEventListener('resize', closeMenu);
+window.addEventListener('pagehide', () => client.close());
 
 function row(key, value, warn) {
   return `<div class="r"><span class="k">${key}</span><span class="v${warn ? ' warn' : ''}">${value}</span></div>`;
@@ -456,6 +279,7 @@ function num(v, digits = 0) {
 
 async function localStats() {
   const out = {};
+  const pc = client.pc;
   if (!pc) return out;
   let pair = null;
   const candidates = new Map();
@@ -486,6 +310,8 @@ async function localStats() {
 async function renderPanel() {
   if (!panelOpen) return;
   const local = await localStats();
+  const pc = client.pc;
+  const dc = client.dc;
   const h = hostStats || {};
   const cap = h.capture || {};
   const inp = h.input || {};
@@ -515,7 +341,7 @@ async function renderPanel() {
   parts.push(row('Received', local.bytes ? `${(local.bytes / 1024 / 1024).toFixed(2)} MB` : '—'));
 
   parts.push(section('Input'));
-  parts.push(row('Channel', `${dc ? dc.readyState : 'none'} · sent ${seq}`, dc && dc.readyState !== 'open'));
+  parts.push(row('Channel', `${dc ? dc.readyState : 'none'} · sent ${client.seq}`, dc && dc.readyState !== 'open'));
   parts.push(row('Last click', inp.lastClick ? `${inp.lastClick} (${inp.lastClickAt})` : '—'));
   parts.push(row('Viewport', inp.viewportW ? `${num(inp.viewportW)}×${num(inp.viewportH)} · DPR ${num(inp.dpr, 1)}` : '—'));
 
@@ -523,72 +349,6 @@ async function renderPanel() {
 }
 
 setInterval(() => { if (panelOpen) renderPanel(); }, 1000);
-
-// --- WebRTC ---
-
-async function waitIce(pc, timeoutMs = 3000) {
-  if (pc.iceGatheringState === 'complete') return;
-  await new Promise((resolve) => {
-    const done = () => { clearTimeout(timer); resolve(); };
-    const timer = setTimeout(done, timeoutMs);
-    pc.addEventListener('icegatheringstatechange', () => {
-      if (pc.iceGatheringState === 'complete') done();
-    });
-  });
-}
-
-async function start() {
-  if (!sid) { show('Missing session id'); return; }
-
-  pc = new RTCPeerConnection({ iceServers: [] });
-  pc.addTransceiver('video', { direction: 'recvonly' });
-
-  dc = pc.createDataChannel('input', { ordered: true });
-  dc.onopen = () => {
-    document.body.classList.add('controlling');
-    // 接管后让 #ime 拿到焦点，键盘和粘贴都落在它身上。
-    ime.focus({ preventScroll: true });
-  };
-  dc.onclose = () => { document.body.classList.remove('controlling'); };
-  dc.onmessage = (e) => {
-    try {
-      const msg = JSON.parse(e.data);
-      if (msg.type === 'stats') {
-        hostStats = msg;
-      } else if (msg.type === 'clipboard.text') {
-        // 空字符串也要存：那是「远端现在没有选区」，用来清掉旧内容。
-        lastSelection = msg.text || '';
-        if (awaitingCopy) {
-          awaitingCopy = false;
-          applyClipboard(lastSelection);
-        }
-      }
-    } catch {}
-  };
-
-  pc.ontrack = (event) => {
-    video.srcObject = event.streams[0];
-    show('');
-  };
-  pc.onconnectionstatechange = () => {
-    show(pc.connectionState === 'connected' ? '' : pc.connectionState);
-  };
-
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  await waitIce(pc);
-
-  const res = await fetch('/offer?session=' + encodeURIComponent(sid), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sdp: pc.localDescription.sdp }),
-  });
-  if (!res.ok) { show('Signaling failed ' + res.status); return; }
-  const { sdp } = await res.json();
-  await pc.setRemoteDescription({ type: 'answer', sdp });
-
-  video.play().catch(() => show('Click the video to start playback'));
-}
 
 // 给测试和自动化用。
 window.__egolite = {
@@ -600,8 +360,8 @@ window.__egolite = {
     readyState: video.readyState,
     currentTime: video.currentTime,
     status: statusEl.textContent,
-    dataChannel: dc ? dc.readyState : 'none',
-    seq,
+    dataChannel: client.dc ? client.dc.readyState : 'none',
+    seq: client.seq,
     panelOpen,
     menuOpen: !menu.hidden,
     stats: hostStats,
@@ -609,8 +369,6 @@ window.__egolite = {
   panelText: () => rows.innerText,
   togglePanel,
 };
-
-start().catch((e) => show(String(e)));
 </script>
 </body>
 </html>
