@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -229,6 +230,23 @@ func handleSpaces(reg *registry) http.HandlerFunc {
 	}
 }
 
+// handleUnwatch 关掉观看浮层时调用：让 App 停掉这一路采集。
+func handleUnwatch(socketPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/unwatch/")
+		if id == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := writeUnwatchRequest(socketPath, id); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		w.Write([]byte("{\"ok\":true}"))
+	}
+}
+
 // handleWatch 点卡片之后调用：激活窗口、写请求文件、等 App 把会话注册上来。
 func handleWatch(reg *registry, a *auth, socketPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -319,8 +337,15 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 		drop := func() {
 			s.mu.Lock()
 			delete(s.viewers, v)
+			remaining := len(s.viewers)
 			s.mu.Unlock()
 			pc.Close()
+			// 观众全走了：顺带把这一路的采集停掉，别空转（App 端会按 unwatch.json 处理）。
+			if remaining == 0 && strings.HasPrefix(s.id, "space") {
+				if err := writeUnwatchRequest(relaySocketPath, s.id); err != nil {
+					log.Printf("[%s] 写 unwatch 失败: %v", s.id, err)
+				}
+			}
 		}
 
 		pc.OnDataChannel(func(dc *webrtc.DataChannel) {
@@ -487,6 +512,12 @@ func watchParent() {
 	}
 }
 
+// relayPort / relaySocketPath 供 /spaces（跳过自己）和断线兜底（写 unwatch）使用。
+var (
+	relayPort       int
+	relaySocketPath string
+)
+
 func main() {
 	socketPath := flag.String("socket", "/tmp/egolite-capture.sock", "采集进程连接的 Unix socket")
 	listen := flag.String("listen", "127.0.0.1:8787", "HTTP 监听地址")
@@ -502,6 +533,12 @@ func main() {
 	go watchParent()
 
 	cdpBaseOverride = normalizeCDPBase(*cdpBase)
+	relaySocketPath = *socketPath
+	if _, portStr, err := net.SplitHostPort(*listen); err == nil {
+		if p, err := strconv.Atoi(portStr); err == nil {
+			relayPort = p
+		}
+	}
 
 	reg := newRegistry()
 	authn := newAuth(*authnMode)
@@ -528,6 +565,7 @@ func main() {
 	mux.HandleFunc("/preview/", handlePreview(reg, authn))
 	mux.HandleFunc("/spaces", handleSpaces(reg))
 	mux.HandleFunc("/watch/", handleWatch(reg, authn, *socketPath))
+	mux.HandleFunc("/unwatch/", handleUnwatch(*socketPath))
 	mux.HandleFunc("/health", handleHealth(reg))
 	mux.HandleFunc("/offer", handleOffer(reg, authn))
 	mux.HandleFunc("/s/", func(w http.ResponseWriter, r *http.Request) {

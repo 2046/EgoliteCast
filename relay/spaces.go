@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,6 +181,32 @@ func probeTab(wsURL string) (tabProbe, error) {
 
 // --- 目录构建 ---
 
+// isRelayPage 判断这个 target 是不是 relay 自己的观看端页面（首页或 /s/<id>），
+// 那种窗口不该出现在 Space 列表里，否则卡片预览就是首页自己，套娃。
+func isRelayPage(rawURL string) bool {
+	if relayPort == 0 {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "http", "https":
+	default:
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return port == fmt.Sprint(relayPort)
+}
+
 // buildSpaces 枚举所有窗口，每个窗口挑一个活动 tab。
 func buildSpaces(reg *registry) ([]spaceCard, error) {
 	base := cdpHTTPBase(reg)
@@ -190,6 +217,15 @@ func buildSpaces(reg *registry) ([]spaceCard, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 去掉指向 relay 自己观看端的 target
+	kept := targets[:0]
+	for _, t := range targets {
+		if isRelayPage(t.URL) {
+			continue
+		}
+		kept = append(kept, t)
+	}
+	targets = kept
 	if len(targets) == 0 {
 		return []spaceCard{}, nil
 	}
@@ -394,13 +430,12 @@ func watchPaths(socketPath string) (req string, errFile string) {
 	return filepath.Join(dir, "watch.json"), filepath.Join(dir, "watch-error.json")
 }
 
-// writeWatchRequest 先写 .tmp 再 rename，避免 App 读到半截文件。
-func writeWatchRequest(socketPath string, req watchRequest) error {
-	path, _ := watchPaths(socketPath)
+// writeJSONAtomic 先写 .tmp 再 rename，避免 App 读到半截文件。
+func writeJSONAtomic(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(req, "", "  ")
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -409,6 +444,28 @@ func writeWatchRequest(socketPath string, req watchRequest) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// writeWatchRequest 把「开始投送」请求写到 watch.json。
+func writeWatchRequest(socketPath string, req watchRequest) error {
+	path, _ := watchPaths(socketPath)
+	return writeJSONAtomic(path, req)
+}
+
+// unwatchRequest 是「停止投送」请求。requestId 每次不同，App 靠它判断是不是新请求。
+type unwatchRequest struct {
+	RequestID int64  `json:"requestId"`
+	SpaceID   string `json:"spaceId"`
+}
+
+func unwatchPath(socketPath string) string {
+	return filepath.Join(stateDir(socketPath), "unwatch.json")
+}
+
+// writeUnwatchRequest 让 App 停掉某个 Space 的采集。
+func writeUnwatchRequest(socketPath, spaceID string) error {
+	req := unwatchRequest{RequestID: time.Now().UnixNano(), SpaceID: spaceID}
+	return writeJSONAtomic(unwatchPath(socketPath), req)
 }
 
 type watchFailure struct {

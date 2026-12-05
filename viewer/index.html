@@ -75,16 +75,66 @@
   }
   .sub.error { color: #fca5a5; }
   .empty { color: #8e8e93; }
+
+  /* 全屏浮层：半透明黑底 + 居中面板，里面用 iframe 承载实时页 */
+  #overlay {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(0, 0, 0, .62);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    display: grid; place-items: center;
+    opacity: 0; transition: opacity 160ms ease;
+  }
+  #overlay[hidden] { display: none; }
+  #overlay.show { opacity: 1; }
+  #overlay .panel {
+    width: min(1200px, 92vw); height: min(780px, 86vh);
+    display: flex; flex-direction: column;
+    background: #111; border: 1px solid rgba(255,255,255,.1);
+    border-radius: 14px; overflow: hidden;
+    box-shadow: 0 24px 80px rgba(0,0,0,.7);
+    transform: scale(.97); transition: transform 160ms ease;
+  }
+  #overlay.show .panel { transform: scale(1); }
+  #overlay .bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 12px; border-bottom: 1px solid rgba(255,255,255,.08);
+    font-size: 13px; color: #e5e7eb;
+  }
+  #overlay .bar .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #overlay .bar button {
+    background: none; border: 0; color: #9ca3af; font-size: 15px;
+    cursor: pointer; padding: 2px 4px; line-height: 1;
+  }
+  #overlay .bar button:hover { color: #e5e7eb; }
+  #overlay .body { flex: 1; min-height: 0; background: #111; }
+  #overlay iframe { width: 100%; height: 100%; border: 0; display: block; background: #111; }
 </style>
 </head>
 <body>
 <h1>EgoliteCast</h1>
 <div id="grid" class="grid"></div>
+<div id="overlay" hidden>
+  <div class="panel">
+    <div class="bar">
+      <span class="t" id="overlayTitle"></span>
+      <button id="overlayClose" aria-label="Close">✕</button>
+    </div>
+    <div class="body" id="overlayBody"></div>
+  </div>
+</div>
+
 <p id="empty" class="empty" hidden>No spaces yet. Open a window in ego lite and this page will list it.</p>
 
 <script type="module">
 const grid = document.getElementById('grid');
 const emptyEl = document.getElementById('empty');
+const overlay = document.getElementById('overlay');
+const overlayBody = document.getElementById('overlayBody');
+const overlayTitle = document.getElementById('overlayTitle');
+const overlayClose = document.getElementById('overlayClose');
+
+/// 当前浮层里正在看的会话（没开就是 null）。
+let current = null;
 
 /// 一个 Space 一张卡，按 id 复用 DOM。
 const cards = new Map();
@@ -151,7 +201,6 @@ function createCard(s) {
 async function start(node) {
   if (node.busy) return;
   node.busy = true;
-  node.a.disabled = true;
   node.a.classList.add('zooming');
   node.sub.classList.remove('error');
   node.sub.textContent = 'Starting…';
@@ -162,27 +211,83 @@ async function start(node) {
     if (!res.ok || !body.id) {
       throw new Error(body.error || ('Cannot start capture (' + res.status + ')'));
     }
-    location.href = '/s/' + encodeURIComponent(body.id);
-  } catch (err) {
-    node.a.classList.remove('zooming');
-    node.a.disabled = false;
+    openOverlay(body.id, node.title.textContent || body.id);
+    // 打开浮层后卡片立刻恢复可点，不要一直挂着 disabled
     node.busy = false;
+    node.a.classList.remove('zooming');
+    node.sub.textContent = 'Watching';
+  } catch (err) {
+    node.busy = false;
+    node.a.classList.remove('zooming');
     node.sub.classList.add('error');
     node.sub.textContent = err.message;
   }
 }
+
+/// 打开浮层：iframe 加载 /s/<id>，不跳页（跳页会踩 bfcache 恢复成 disabled 的坑）。
+function openOverlay(id, title) {
+  // 每次开都新建一个 iframe：关的时候直接把它摘掉，WebRTC/DataChannel 一定断干净。
+  const frame = document.createElement('iframe');
+  frame.allow = 'autoplay; fullscreen';
+  frame.title = 'Live view';
+  frame.src = '/s/' + encodeURIComponent(id);
+  overlayBody.append(frame);
+  current = { id, title, frame };
+  overlayTitle.textContent = title;
+  overlay.hidden = false;
+  // 下一帧再加 show，保证过渡生效
+  requestAnimationFrame(() => overlay.classList.add('show'));
+}
+
+/// 关浮层：先把 iframe 指向 about:blank（WebRTC/DataChannel 立刻断），再移除，然后通知 relay 停采。
+function closeOverlay() {
+  const cur = current;
+  current = null;
+  overlay.classList.remove('show');
+  overlay.hidden = true;
+  if (cur && cur.frame) {
+    try { cur.frame.src = 'about:blank'; } catch (err) {}
+    cur.frame.remove();
+  }
+  overlayBody.replaceChildren();
+  if (cur) {
+    resetCards();
+    fetch('/unwatch/' + encodeURIComponent(cur.id), { method: 'POST', keepalive: true }).catch(() => {});
+  }
+}
+
+/// bfcache 恢复 / 关闭浮层时把卡片状态复位，避免 disabled 卡住点不动。
+function resetCards() {
+  for (const node of cards.values()) {
+    node.busy = false;
+    node.a.disabled = false;
+    node.a.classList.remove('zooming');
+  }
+}
+
+overlayClose.addEventListener('click', closeOverlay);
+overlay.addEventListener('click', (e) => {
+  if (e.target === overlay) closeOverlay();   // 点背景关闭
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && current) closeOverlay();
+});
+// 后退/前进时浏览器用 bfcache 还原页面：把状态清一遍
+window.addEventListener('pageshow', resetCards);
+window.addEventListener('pagehide', resetCards);
 
 function syncCard(node, s) {
   const t = label(s);
   if (node.title.textContent !== t) node.title.textContent = t;
   node.a.title = t;
 
-  const sub = s.watching ? 'Capturing' : (s.visible ? 'Click to start' : 'Window is minimized or on another Space');
+  // 能不能看只看有没有在采：ego 退到后台时 document.visibilityState 会变 hidden，
+  // 但窗口仍在屏、完全可采，不能拿 s.visible 误报。点失败时由 /watch 的错误覆盖副标题。
+  const sub = s.watching ? 'Capturing' : 'Click to start';
   if (node.sub.textContent !== sub) node.sub.textContent = sub;
 
-  node.badge.textContent = s.watching ? 'Live' : (s.visible ? 'Ready' : 'Away');
+  node.badge.textContent = s.watching ? 'Live' : 'Ready';
   node.badge.classList.toggle('live', !!s.watching);
-  node.badge.classList.toggle('away', !s.watching && !s.visible);
 
   const bucket = Math.floor(Date.now() / 5000);
   if (node.bucket !== bucket) {

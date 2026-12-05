@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var runners: [SessionRunner] = []
     private var menu: StatusMenu?
     private var watch: WatchListener?
+    private var unwatch: UnwatchListener?
+    /// 最近一次 watch 请求（requestId 越大越新），用来防止旧的 unwatch 停掉新起的采集。
+    private var lastWatch: (requestId: Int64, spaceID: String)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         config = loadConfig()
@@ -67,11 +70,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watch = WatchListener { [weak self] req in self?.handleWatch(req) }
         watch?.start()
 
+        unwatch = UnwatchListener { [weak self] req in self?.handleUnwatch(req) }
+        unwatch?.start()
+
         NSLog("EgoliteCast started; config at \(Home.dir.path); waiting for watch requests")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         watch?.stop()
+        unwatch?.stop()
         runners.forEach { $0.stop() }
         relay?.stop()
     }
@@ -79,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 处理一条「开始投送」请求：激活 ego → 认窗口 → 起采集 → 写 relay 会话。
     private func handleWatch(_ req: WatchRequest) {
         NSLog("[watch] %@ window=%d", req.spaceID, req.windowID)
+        lastWatch = (req.requestId ?? 0, req.spaceID)
 
         guard let port = URL(string: req.ws)?.port,
               let pid = SessionRunner.pidForPort(port) else {
@@ -121,6 +129,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 3) 让 relay 认识这个会话（保留已有条目）
         addRelaySession(id: req.spaceID, account: "space", cdp: req.ws)
         NSLog("[watch] %@ capturing window %d (pid %d)", req.spaceID, wid, pid)
+    }
+
+    /// 关掉观看浮层：停掉这个 Space 的采集（relay-sessions.json 里的条目留着，下次 watch 会重新起）。
+    private func handleUnwatch(_ req: UnwatchRequest) {
+        // 更新的一次 watch 已经覆盖这条 unwatch 时不要动它，否则会把刚起来的采集停掉。
+        if let latest = lastWatch, latest.spaceID == req.spaceID, latest.requestId > req.requestID {
+            NSLog("[unwatch] %@ 已被更新的 watch 覆盖，忽略", req.spaceID)
+            return
+        }
+        let before = runners.count
+        for runner in runners where runner.config.id == req.spaceID {
+            runner.stop()
+        }
+        runners.removeAll { $0.config.id == req.spaceID }
+        guard runners.count != before else { return }
+        menu?.setRunners(runners)
+        NSLog("[unwatch] %@ stopped", req.spaceID)
     }
 
     /// 起不来时写 watch-error.json，relay 会把这句话带回卡片上。
@@ -212,6 +237,49 @@ final class WatchListener {
             guard data != lastData else { return }
         }
         lastData = data
+        handler(req)
+    }
+}
+
+/// ~/EgoliteCast/unwatch.json 的监听，逻辑和 WatchListener 一样（按 requestId 判新）。
+struct UnwatchRequest: Decodable {
+    let requestId: Int64?
+    let spaceId: String
+
+    var spaceID: String { spaceId }
+    var requestID: Int64 { requestId ?? 0 }
+}
+
+final class UnwatchListener {
+    private let handler: (UnwatchRequest) -> Void
+    private let path = Home.dir.appendingPathComponent("unwatch.json")
+    private var timer: Timer?
+    private var lastRequestID: Int64?
+
+    init(handler: @escaping (UnwatchRequest) -> Void) {
+        self.handler = handler
+    }
+
+    func start() {
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.poll()
+        }
+        timer?.tolerance = 0.2
+        poll()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func poll() {
+        guard let data = try? Data(contentsOf: path),
+              let req = try? JSONDecoder().decode(UnwatchRequest.self, from: data) else { return }
+        if let id = req.requestId {
+            guard id != lastRequestID else { return }
+            lastRequestID = id
+        }
         handler(req)
     }
 }
