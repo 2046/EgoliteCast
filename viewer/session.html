@@ -66,6 +66,33 @@
     color: inherit; font: inherit; text-align: left; cursor: pointer;
   }
   #menu button:hover { background: rgba(59,130,246,.25); }
+
+  #clip {
+    position: fixed; z-index: 40; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(480px, calc(100vw - 32px)); padding: 0 0 12px;
+    background: rgba(16, 16, 20, 0.94); backdrop-filter: blur(20px);
+    border: 1px solid rgba(255,255,255,.1); border-radius: 10px;
+    box-shadow: 0 16px 48px rgba(0,0,0,.6);
+    color: #e5e7eb; font: 12px/1.6 -apple-system, system-ui, sans-serif;
+  }
+  #clip[hidden] { display: none; }
+  #clip .hd {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 12px; font-size: 12px; font-weight: 600;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  #clip .hd button {
+    background: none; border: 0; color: #9ca3af; font-size: 14px; cursor: pointer;
+    padding: 0 2px; line-height: 1;
+  }
+  #clip .hint { margin: 10px 12px 8px; color: #9ca3af; }
+  #clipText {
+    display: block; width: calc(100% - 24px); margin: 0 12px; height: 140px;
+    box-sizing: border-box; padding: 8px; resize: vertical;
+    background: rgba(255,255,255,.04); color: #f3f4f6;
+    border: 1px solid rgba(255,255,255,.12); border-radius: 6px;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
 </style>
 </head>
 <body>
@@ -76,6 +103,12 @@
 <div id="panel" hidden>
   <div class="hd"><span>Stats</span><button id="closePanel" aria-label="Close">✕</button></div>
   <div id="rows"></div>
+</div>
+
+<div id="clip" hidden>
+  <div class="hd"><span>Copied from host</span><button id="closeClip" aria-label="Close">✕</button></div>
+  <p class="hint">Can't write to your clipboard automatically — press ⌘C / Ctrl+C to copy the selected text.</p>
+  <textarea id="clipText" readonly spellcheck="false"></textarea>
 </div>
 
 <div id="menu" hidden>
@@ -91,6 +124,8 @@ const ime = document.getElementById('ime');
 const panel = document.getElementById('panel');
 const rows = document.getElementById('rows');
 const menu = document.getElementById('menu');
+const clip = document.getElementById('clip');
+const clipText = document.getElementById('clipText');
 
 const sid = decodeURIComponent(location.pathname.replace(/^\/s\//, '').replace(/\/$/, ''));
 
@@ -169,13 +204,47 @@ const KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'Delete',
   'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End',
   'PageUp', 'PageDown']);
 
+// CDP 的修饰键位掩码：Alt=1、Ctrl=2、Meta=4、Shift=8。
+function modBits(e) {
+  return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+}
+
 ime.addEventListener('keydown', (e) => {
   // 组合过程中（拼音还没上屏）的 Backspace / Enter / Esc 都是给输入法用的，
   // 不能转发到远端：否则会删掉远端的字、或让远端表单提前提交。
   if (e.isComposing || composing) return;
+
+  // ⌘/Ctrl 组合：全选、复制、粘贴。macOS 看 metaKey，Windows 看 ctrlKey。
+  const optLike = (e.metaKey || e.ctrlKey) && !e.altKey;
+  if (optLike) {
+    const k = e.key.length === 1 ? e.key.toLowerCase() : '';
+    if (k === 'a') {
+      e.preventDefault();  // 别让观众页自己全选
+      send({ type: 'key', key: 'a', action: 'press', modifiers: modBits(e) });
+      return;
+    }
+    if (k === 'c') {
+      e.preventDefault();  // 远端选区在 host 那边，交给 relay 取回文字
+      send({ type: 'clipboard.copy' });
+      return;
+    }
+    if (k === 'v') {
+      // 不 preventDefault：让浏览器发起粘贴，走下面的 paste 事件统一处理。
+      return;
+    }
+  }
+
   if (!KEYS.has(e.key)) return;
   e.preventDefault();
-  send({ type: 'key', key: e.key, action: 'press' });
+  send({ type: 'key', key: e.key, action: 'press', modifiers: modBits(e) });
+});
+
+// ⌘V / Ctrl+V：浏览器把内容放进 #ime 前先截下来，按 text.insert 发给远端，
+// 避免走 input 那条路时整段文本被当成一次输入、也避免本机 textarea 里堆积内容。
+ime.addEventListener('paste', (e) => {
+  const text = e.clipboardData ? e.clipboardData.getData('text') : '';
+  e.preventDefault();
+  if (text) send({ type: 'text.insert', text, commit: true });
 });
 
 ime.addEventListener('compositionstart', () => { composing = true; });
@@ -200,6 +269,40 @@ ime.addEventListener('input', (e) => {
   if (value === lastCommit.text && performance.now() - lastCommit.at < 150) return;
   send({ type: 'text.insert', text: value, commit: true });
 });
+
+// --- 远端剪贴板 ---
+
+// 短暂提示，用完把原来的状态文字还回去，别把连接状态抹掉。
+let flashTimer = null;
+function flash(text) {
+  const prev = statusEl.textContent;
+  show(text);
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => show(statusEl.textContent === text ? prev : statusEl.textContent), 1500);
+}
+
+// relay 取回远端选区后：写进本机剪贴板；写失败（Safari 手势过期 / 权限）就弹浮层手动复制。
+async function applyClipboard(text) {
+  if (!text) {
+    flash('Nothing selected on host');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    flash('Copied to clipboard');
+  } catch (err) {
+    clipText.value = text;
+    clip.hidden = false;
+    clipText.focus();
+    clipText.select();
+  }
+}
+
+function closeClip() {
+  clip.hidden = true;
+}
+
+document.getElementById('closeClip').addEventListener('click', closeClip);
 
 // --- 统计面板 ---
 
@@ -264,6 +367,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeMenu();
     togglePanel(false);
+    closeClip();
   }
 });
 window.addEventListener('blur', closeMenu);
@@ -369,12 +473,20 @@ async function start() {
   pc.addTransceiver('video', { direction: 'recvonly' });
 
   dc = pc.createDataChannel('input', { ordered: true });
-  dc.onopen = () => { document.body.classList.add('controlling'); };
+  dc.onopen = () => {
+    document.body.classList.add('controlling');
+    // 接管后让 #ime 拿到焦点，键盘和粘贴都落在它身上。
+    ime.focus({ preventScroll: true });
+  };
   dc.onclose = () => { document.body.classList.remove('controlling'); };
   dc.onmessage = (e) => {
     try {
       const msg = JSON.parse(e.data);
-      if (msg.type === 'stats') hostStats = msg;
+      if (msg.type === 'stats') {
+        hostStats = msg;
+      } else if (msg.type === 'clipboard.text') {
+        applyClipboard(msg.text || '');
+      }
     } catch {}
   };
 

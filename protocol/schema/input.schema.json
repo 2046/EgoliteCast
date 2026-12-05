@@ -20,6 +20,7 @@
         "pointer.wheel",
         "key",
         "text.insert",
+        "clipboard.copy",
         "control"
       ]
     }
@@ -30,6 +31,7 @@
     { "$ref": "#/$defs/pointerWheel" },
     { "$ref": "#/$defs/key" },
     { "$ref": "#/$defs/text" },
+    { "$ref": "#/$defs/clipboardCopy" },
     { "$ref": "#/$defs/control" }
   ],
   "unevaluatedProperties": false,
@@ -70,7 +72,19 @@
     "key": {
       "properties": {
         "type": { "const": "key" },
-        "key": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "具名键（Enter/Tab/…）或单个字母数字（a-z、0-9）"
+        },
+        "modifiers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15,
+          "default": 0,
+          "description": "CDP 修饰键位掩码：Alt=1、Ctrl=2、Meta=4、Shift=8"
+        },
         "action": { "enum": ["down", "up", "press"], "default": "press" }
       },
       "required": ["key"]
@@ -86,6 +100,12 @@
         }
       },
       "required": ["text"]
+    },
+    "clipboardCopy": {
+      "description": "请 relay 把远端页面当前选区的文字回传给这个观众（观众端 ⌘C / Ctrl+C）。",
+      "properties": {
+        "type": { "const": "clipboard.copy" }
+      }
     },
     "control": {
       "properties": {

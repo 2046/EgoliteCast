@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -205,8 +206,10 @@ type inputEvent struct {
 	Count  int     `json:"count"`
 	Key    string  `json:"key"`
 	Action string  `json:"action"`
-	Text   string  `json:"text"`
-	Commit *bool   `json:"commit"`
+	// CDP 修饰键位掩码：Alt=1、Ctrl=2、Meta=4、Shift=8。
+	Modifiers int    `json:"modifiers"`
+	Text      string `json:"text"`
+	Commit    *bool  `json:"commit"`
 }
 
 // clampWheel 把滚轮增量钳到 [-1000, 1000]。NaN / ±Inf 一律当 0。
@@ -218,11 +221,14 @@ func clampWheel(v float64) float64 {
 	return math.Max(-1000, math.Min(1000, v))
 }
 
-var keyTable = map[string]struct {
+// keyInfo 是一个键的 CDP 描述。
+type keyInfo struct {
 	code string
 	vk   int
 	text string
-}{
+}
+
+var keyTable = map[string]keyInfo{
 	"Enter":      {"Enter", 13, "\r"},
 	"Tab":        {"Tab", 9, ""},
 	"Backspace":  {"Backspace", 8, ""},
@@ -238,7 +244,26 @@ var keyTable = map[string]struct {
 	"PageDown":   {"PageDown", 34, ""},
 }
 
-func (s *session) handleInput(raw []byte) {
+// deriveKey 处理单个字母 / 数字：a-z → KeyA/65…，0-9 → Digit0/48…
+// 快捷键（⌘A 之类）只要 key + code + vk，不带 text，否则会把字符插进页面。
+func deriveKey(k string) (keyInfo, bool) {
+	if len(k) != 1 {
+		return keyInfo{}, false
+	}
+	c := k[0]
+	switch {
+	case c >= 'a' && c <= 'z':
+		return keyInfo{code: "Key" + strings.ToUpper(k), vk: int(c-'a') + 65}, true
+	case c >= 'A' && c <= 'Z':
+		l := strings.ToLower(k)
+		return keyInfo{code: "Key" + k, vk: int(c-'A') + 65, text: l}, true
+	case c >= '0' && c <= '9':
+		return keyInfo{code: "Digit" + k, vk: int(c-'0') + 48}, true
+	}
+	return keyInfo{}, false
+}
+
+func (s *session) handleInput(raw []byte, v *viewer) {
 	c := s.cdp.Load()
 	if c == nil {
 		return
@@ -316,29 +341,101 @@ func (s *session) handleInput(raw []byte) {
 	case "key":
 		info, ok := keyTable[ev.Key]
 		if !ok {
+			info, ok = deriveKey(ev.Key)
+		}
+		if !ok {
 			return
 		}
+		mods := ev.Modifiers & 0xF
 		if ev.Action == "up" {
 			c.call("Input.dispatchKeyEvent", map[string]any{
 				"type": "keyUp", "key": ev.Key, "code": info.code,
 				"windowsVirtualKeyCode": info.vk, "nativeVirtualKeyCode": info.vk,
+				"modifiers": mods,
 			}, time.Second)
 			return
 		}
 		params := map[string]any{
 			"type": "keyDown", "key": ev.Key, "code": info.code,
 			"windowsVirtualKeyCode": info.vk, "nativeVirtualKeyCode": info.vk,
+			"modifiers": mods,
 		}
 		if info.text != "" {
 			params["text"] = info.text
+		}
+		// ⌘A / Ctrl+A：Chrome 的 CDP 只发 keyDown + modifiers 不会真的全选，
+		// 必须在同一次调用里带上 editing command。
+		if info.code == "KeyA" && mods&(2|4) != 0 {
+			params["commands"] = []string{"selectAll"}
 		}
 		c.call("Input.dispatchKeyEvent", params, time.Second)
 		if ev.Action == "press" {
 			c.call("Input.dispatchKeyEvent", map[string]any{
 				"type": "keyUp", "key": ev.Key, "code": info.code,
 				"windowsVirtualKeyCode": info.vk, "nativeVirtualKeyCode": info.vk,
+				"modifiers": mods,
 			}, time.Second)
 		}
+
+	case "clipboard.copy":
+		// 取远端页面当前选区，只回给发起请求的这个观众。
+		text, err := selectionText(c)
+		if err != nil {
+			log.Printf("[%s] 取选区失败: %v", s.id, err)
+			return
+		}
+		sendToViewer(v, map[string]any{"type": "clipboard.text", "text": text})
+	}
+}
+
+// selectionText 取远端页面当前选区的文字。
+//
+// <input>/<textarea> 里选中文字时 window.getSelection() 是空的（表单控件的选区在 shadow 里），
+// 所以补一条表单分支；两处都没有就返回空串。
+func selectionText(c *cdpClient) (string, error) {
+	const expr = `(() => {
+		const sel = window.getSelection ? window.getSelection().toString() : '';
+		if (sel) return sel;
+		const el = document.activeElement;
+		if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') &&
+			typeof el.selectionStart === 'number' && el.selectionEnd > el.selectionStart) {
+			return el.value.substring(el.selectionStart, el.selectionEnd);
+		}
+		return '';
+	})()`
+	raw, err := c.call("Runtime.evaluate", map[string]any{
+		"expression": expr, "returnByValue": true,
+	}, 2*time.Second)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", err
+	}
+	text := res.Result.Value
+	const maxRunes = 20000
+	if r := []rune(text); len(r) > maxRunes {
+		text = string(r[:maxRunes])
+	}
+	return text, nil
+}
+
+// sendToViewer 只回给一个观众。统计那条走广播，剪贴板回传不能复用。
+func sendToViewer(v *viewer, msg map[string]any) {
+	if v == nil || v.dc == nil || v.dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+	if err := v.dc.SendText(string(payload)); err != nil {
+		log.Printf("回传给观众失败: %v", err)
 	}
 }
 

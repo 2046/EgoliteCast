@@ -237,7 +237,7 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 			v.dc = dc
 			s.broadcastStats()
 			dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-				s.handleInput(msg.Data)
+				s.handleInput(msg.Data, v)
 			})
 		})
 
