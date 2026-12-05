@@ -6,24 +6,35 @@ import SpaceOverlay from './components/SpaceOverlay.vue';
 const spaces = ref([]);
 const starting = reactive({});     // spaceId -> true
 const errors = reactive({});       // spaceId -> message
+const versions = reactive({});     // spaceId -> 缩略图版本（哈希）
 const overlay = ref(null);         // { spaceId, title }
-/// 预览图 URL 的 5 秒时间桶。
-const bucket = ref(Math.floor(Date.now() / 5000));
-const emptyText = ref('No spaces yet. Open a window in ego lite and this page will list it.');
+const emptyText = ref('Loading…');
 
-let refreshTimer = null;
-let bucketTimer = null;
+let events = null;
 
-async function refresh() {
-  try {
-    const res = await fetch('/spaces', { cache: 'no-store' });
-    if (!res.ok) throw new Error(await res.text());
-    const list = await res.json();
-    spaces.value = list;
-    emptyText.value = 'No spaces yet. Open a window in ego lite and this page will list it.';
-  } catch (err) {
-    emptyText.value = 'Cannot reach relay';
-  }
+const READY_TEXT = 'No spaces yet. Open a window in ego lite and this page will list it.';
+
+/// SSE：relay 每 3 秒轮询截图，只有内容真的变了才推一条 preview 事件。
+function connectEvents() {
+  events = new EventSource('/events');
+  events.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'hello') {
+      spaces.value = msg.spaces || [];
+      Object.assign(versions, msg.previews || {});
+      emptyText.value = READY_TEXT;
+    } else if (msg.type === 'spaces') {
+      spaces.value = msg.spaces || [];
+      emptyText.value = READY_TEXT;
+    } else if (msg.type === 'preview') {
+      versions[msg.id] = msg.hash;
+    }
+  };
+  events.onerror = () => {
+    // EventSource 会自己重连；只有还没拿到数据时才提示
+    if (spaces.value.length === 0) emptyText.value = 'Cannot reach relay';
+  };
 }
 
 async function openSpace(space) {
@@ -66,19 +77,14 @@ function onKeydown(e) {
 }
 
 onMounted(() => {
-  refresh();
-  refreshTimer = setInterval(refresh, 3000);
-  bucketTimer = setInterval(() => {
-    bucket.value = Math.floor(Date.now() / 5000);
-  }, 1000);
+  connectEvents();
   document.addEventListener('keydown', onKeydown);
   window.addEventListener('pageshow', resetCards);
   window.addEventListener('pagehide', resetCards);
 });
 
 onBeforeUnmount(() => {
-  clearInterval(refreshTimer);
-  clearInterval(bucketTimer);
+  events?.close();
   document.removeEventListener('keydown', onKeydown);
   window.removeEventListener('pageshow', resetCards);
   window.removeEventListener('pagehide', resetCards);
@@ -93,7 +99,7 @@ onBeforeUnmount(() => {
           v-for="s in spaces"
           :key="s.id"
           :space="s"
-          :bucket="bucket"
+          :version="versions[s.id] || ''"
           :starting="!!starting[s.id]"
           :error="errors[s.id] || ''"
           @open="openSpace"

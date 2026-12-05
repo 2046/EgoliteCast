@@ -430,19 +430,8 @@ func previewParams(c *cdpClient) map[string]any {
 	return params
 }
 
-func spacePreview(reg *registry, id string) ([]byte, error) {
-	v, _ := spacePreviews.LoadOrStore(id, &previewEntry{})
-	entry := v.(*previewEntry)
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-
-	if len(entry.data) > 0 && time.Since(entry.at) < 5*time.Second {
-		return entry.data, nil
-	}
-	card, err := findSpace(reg, id)
-	if err != nil {
-		return nil, err
-	}
+// capturePreview 直连一个 Space 的活动 tab 截一张缩略图。
+func capturePreview(card spaceCard) ([]byte, error) {
 	c, err := dialWS(card.WS)
 	if err != nil {
 		return nil, err
@@ -464,6 +453,26 @@ func spacePreview(reg *registry, id string) ([]byte, error) {
 	}
 	if len(jpeg) == 0 {
 		return nil, fmt.Errorf("截图为空")
+	}
+	return jpeg, nil
+}
+
+func spacePreview(reg *registry, id string) ([]byte, error) {
+	v, _ := spacePreviews.LoadOrStore(id, &previewEntry{})
+	entry := v.(*previewEntry)
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+
+	if len(entry.data) > 0 && time.Since(entry.at) < 5*time.Second {
+		return entry.data, nil
+	}
+	card, err := findSpace(reg, id)
+	if err != nil {
+		return nil, err
+	}
+	jpeg, err := capturePreview(card)
+	if err != nil {
+		return nil, err
 	}
 	entry.data = jpeg
 	entry.at = time.Now()
