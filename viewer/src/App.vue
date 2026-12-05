@@ -21,8 +21,9 @@ function connectEvents() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'hello') {
-      spaces.value = msg.spaces || [];
+      // 先写版本号再写卡片列表，否则首帧会先用无版本 URL 拉一遍图
       Object.assign(versions, msg.previews || {});
+      spaces.value = msg.spaces || [];
       emptyText.value = READY_TEXT;
     } else if (msg.type === 'spaces') {
       spaces.value = msg.spaces || [];
