@@ -5,18 +5,54 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>EgoliteCast</title>
 <style>
-  :root { color-scheme: dark; }
-  html, body { margin: 0; min-height: 100%; background: #111; }
-  body { font: 15px/1.6 -apple-system, system-ui, sans-serif; color: #ddd; padding: 20px; }
-  h1 { font-size: 18px; font-weight: 600; margin: 4px 0 18px; }
+  /* 浅色主题：淡蓝灰渐变背景 + 一块大的圆角窗口容器 */
+  :root { color-scheme: light; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    font: 15px/1.5 -apple-system, system-ui, sans-serif;
+    color: #1f2937;
+    background: linear-gradient(160deg, #eef2f7 0%, #e4ebf4 55%, #dfe7f2 100%);
+    background-attachment: fixed;
+    padding: 56px 40px 72px;
+  }
+
+  .window {
+    max-width: 1180px; margin: 0 auto;
+    background: #f5f6f9;
+    border-radius: 24px;
+    box-shadow: 0 28px 70px rgba(15, 23, 42, .13), 0 2px 6px rgba(15, 23, 42, .05);
+    padding: 22px 34px 38px;
+  }
+
+  .chrome {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 30px;
+  }
+  .dots { display: flex; gap: 8px; }
+  .dots i {
+    width: 10px; height: 10px; border-radius: 50%; display: block;
+  }
+  .dots i:nth-child(1) { background: #ff5f57; }
+  .dots i:nth-child(2) { background: #febc2e; }
+  .dots i:nth-child(3) { background: #28c840; }
+
+  .count {
+    width: 30px; height: 30px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: #fff; color: #475569;
+    font-size: 14px; font-weight: 600;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, .12);
+  }
 
   /* 三列卡片网格；窄屏降两列 / 一列 */
   .grid {
-    display: grid; gap: 16px;
+    display: grid; gap: 30px;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  @media (max-width: 860px) {
-    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 900px) {
+    body { padding: 32px 20px 48px; }
+    .window { padding: 18px 20px 26px; border-radius: 20px; }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
   }
   @media (max-width: 560px) {
     .grid { grid-template-columns: minmax(0, 1fr); }
@@ -24,23 +60,26 @@
 
   .card {
     display: block; width: 100%; padding: 0; text-align: left;
-    border-radius: 12px; overflow: hidden;
-    background: #1c1c1e; color: inherit; font: inherit; cursor: pointer;
-    border: 1px solid rgba(255,255,255,.06);
-    transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+    background: none; border: 0; font: inherit; color: inherit; cursor: pointer;
+    transition: transform 180ms ease, opacity 180ms ease;
     will-change: transform;
   }
-  .card:hover { border-color: rgba(255,255,255,.16); }
-  .card.zooming {
-    transform: scale(1.04);
-    box-shadow: 0 12px 40px rgba(0,0,0,.55);
-    border-color: rgba(59,130,246,.5);
-  }
-  .card[disabled] { cursor: default; opacity: .85; }
+  .card:hover { transform: translateY(-2px); }
+  .card.zooming { transform: scale(1.02); }
+  .card[disabled] { cursor: default; opacity: .7; }
 
   .thumb {
-    position: relative; aspect-ratio: 3 / 2; background: #1c1c1e;
-    display: grid; place-items: center; overflow: hidden;
+    position: relative; aspect-ratio: 3 / 2;
+    border-radius: 10px; overflow: hidden;
+    background: #e9edf3;
+    border: 1px solid rgba(15, 23, 42, .08);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 10px 26px rgba(15, 23, 42, .07);
+  }
+  /* 一点玻璃感的高光边 */
+  .thumb::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75);
+    pointer-events: none;
   }
   .thumb img {
     width: 100%; height: 100%; object-fit: cover; display: block;
@@ -49,37 +88,38 @@
   .thumb img.ready { opacity: 1; }
   .thumb .ph {
     position: absolute; inset: 0; display: grid; place-items: center;
-    color: #8e8e93; font-size: 12px; text-align: center; padding: 0 12px;
+    color: #9aa6b6; font-size: 12px; text-align: center; padding: 0 12px;
   }
-  .badge {
-    position: absolute; top: 8px; left: 8px; z-index: 1;
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 2px 7px; border-radius: 999px;
-    background: rgba(0,0,0,.55); font-size: 10px; letter-spacing: .04em;
-    text-transform: uppercase; color: #d1d5db;
-  }
-  .badge::before {
-    content: ""; width: 6px; height: 6px; border-radius: 50%; background: #4b5563;
-  }
-  .badge.live::before { background: #3b82f6; }
-  .badge.away::before { background: #f59e0b; }
+  /* display:grid 会盖掉 [hidden] 的默认样式，这里显式处理 */
+  .thumb .ph[hidden] { display: none; }
 
-  .meta { padding: 10px 12px 12px; }
+  .meta { margin-top: 13px; }
+  .titleRow {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  }
   .title {
-    font-size: 13px; line-height: 1.4;
+    font-size: 17px; line-height: 1.35; color: #1f2937;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .sub {
-    margin-top: 2px; font-size: 11px; color: #8e8e93;
+  .tag {
+    flex: none; font-size: 14px; color: #94a3b8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%;
+  }
+  /* 状态行默认不占位：只有 Starting… / 错误时出现 */
+  .status {
+    margin-top: 3px; font-size: 12px; line-height: 1.4;
+    color: #64748b;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .sub.error { color: #fca5a5; }
-  .empty { color: #8e8e93; }
+  .status[hidden] { display: none; }
+  .status.error { color: #dc2626; }
+
+  .empty { color: #94a3b8; margin: 6px 2px 0; }
 
   /* 全屏浮层：半透明黑底 + 居中面板，里面直接放 video（不再用 iframe） */
   #overlay {
     position: fixed; inset: 0; z-index: 50;
-    background: rgba(0, 0, 0, .62);
+    background: rgba(15, 23, 42, .55);
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
     display: grid; place-items: center;
     opacity: 0; transition: opacity 160ms ease;
@@ -124,8 +164,15 @@
 </style>
 </head>
 <body>
-<h1>EgoliteCast</h1>
-<div id="grid" class="grid"></div>
+<div class="window">
+  <div class="chrome">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="count" id="count">0</div>
+  </div>
+  <div id="grid" class="grid"></div>
+  <p id="empty" class="empty" hidden>No spaces yet. Open a window in ego lite and this page will list it.</p>
+</div>
+
 <div id="overlay" hidden>
   <div class="panel">
     <div class="bar">
@@ -136,13 +183,12 @@
   </div>
 </div>
 
-<p id="empty" class="empty" hidden>No spaces yet. Open a window in ego lite and this page will list it.</p>
-
 <script type="module">
 import { createSessionClient } from '/session-client.js';
 
 const grid = document.getElementById('grid');
 const emptyEl = document.getElementById('empty');
+const countEl = document.getElementById('count');
 const overlay = document.getElementById('overlay');
 const overlayBody = document.getElementById('overlayBody');
 const overlayTitle = document.getElementById('overlayTitle');
@@ -164,6 +210,21 @@ function label(s) {
   return s.title || s.url || s.id;
 }
 
+/// 卡片右侧的小标签：在采显示 Live，否则是页面 hostname / Local file。
+function tagLabel(s) {
+  if (s.watching) return 'Live';
+  const u = s.url || '';
+  try {
+    if (u.startsWith('http://') || u.startsWith('https://')) {
+      return new URL(u).hostname.replace(/^www\./, '');
+    }
+  } catch (err) {
+    // 解析不了就留空
+  }
+  if (u.startsWith('file://')) return 'Local file';
+  return '';
+}
+
 function createCard(s) {
   const a = document.createElement('button');
   a.className = 'card';
@@ -172,9 +233,6 @@ function createCard(s) {
   const thumb = document.createElement('div');
   thumb.className = 'thumb';
 
-  const badge = document.createElement('span');
-  badge.className = 'badge';
-
   const img = document.createElement('img');
   img.alt = '';
   img.decoding = 'async';
@@ -182,7 +240,7 @@ function createCard(s) {
 
   const ph = document.createElement('div');
   ph.className = 'ph';
-  ph.textContent = 'No preview';
+  ph.textContent = 'Loading…';
 
   img.addEventListener('load', () => {
     img.classList.add('ready');
@@ -195,30 +253,44 @@ function createCard(s) {
     ph.textContent = 'Preview unavailable';
   });
 
-  thumb.append(img, ph, badge);
+  thumb.append(img, ph);
 
   const meta = document.createElement('div');
   meta.className = 'meta';
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'titleRow';
   const title = document.createElement('div');
   title.className = 'title';
-  const sub = document.createElement('div');
-  sub.className = 'sub';
-  meta.append(title, sub);
+  const tag = document.createElement('div');
+  tag.className = 'tag';
+  titleRow.append(title, tag);
 
+  const status = document.createElement('div');
+  status.className = 'status';
+  status.hidden = true;
+
+  meta.append(titleRow, status);
   a.append(thumb, meta);
 
-  const node = { a, img, ph, badge, title, sub, bucket: -1, spaceID: s.id, busy: false };
+  const node = { a, img, ph, title, tag, status, bucket: -1, spaceID: s.id, busy: false };
   a.addEventListener('click', () => start(node));
   cards.set(s.id, node);
   return node;
+}
+
+/// 状态行：默认隐藏（不占位），只有 Starting… 和错误会出现。
+function setStatus(node, text, isError = false) {
+  node.status.textContent = text || '';
+  node.status.hidden = !text;
+  node.status.classList.toggle('error', !!text && isError);
 }
 
 async function start(node) {
   if (node.busy) return;
   node.busy = true;
   node.a.classList.add('zooming');
-  node.sub.classList.remove('error');
-  node.sub.textContent = 'Starting…';
+  setStatus(node, 'Starting…');
 
   try {
     const res = await fetch('/watch/' + encodeURIComponent(node.spaceID), { method: 'POST' });
@@ -227,15 +299,15 @@ async function start(node) {
       throw new Error(body.error || ('Cannot start capture (' + res.status + ')'));
     }
     openOverlay(body.id, node.title.textContent || body.id);
-    // 打开浮层后卡片立刻恢复可点，不要一直挂着 disabled
+    // 打开浮层后卡片立刻恢复可点，状态行隐藏、标签变 Live
     node.busy = false;
     node.a.classList.remove('zooming');
-    node.sub.textContent = 'Watching';
+    setStatus(node, '');
+    node.tag.textContent = 'Live';
   } catch (err) {
     node.busy = false;
     node.a.classList.remove('zooming');
-    node.sub.classList.add('error');
-    node.sub.textContent = err.message;
+    setStatus(node, err.message, true);
   }
 }
 
@@ -342,13 +414,8 @@ function syncCard(node, s) {
   if (node.title.textContent !== t) node.title.textContent = t;
   node.a.title = t;
 
-  // 能不能看只看有没有在采：ego 退到后台时 document.visibilityState 会变 hidden，
-  // 但窗口仍在屏、完全可采，不能拿 s.visible 误报。点失败时由 /watch 的错误覆盖副标题。
-  const sub = s.watching ? 'Capturing' : 'Click to start';
-  if (node.sub.textContent !== sub) node.sub.textContent = sub;
-
-  node.badge.textContent = s.watching ? 'Live' : 'Ready';
-  node.badge.classList.toggle('live', !!s.watching);
+  const tag = tagLabel(s);
+  if (node.tag.textContent !== tag) node.tag.textContent = tag;
 
   const bucket = Math.floor(Date.now() / 5000);
   if (node.bucket !== bucket) {
@@ -376,6 +443,8 @@ function render(list) {
     node.a.remove();
     cards.delete(id);
   }
+
+  countEl.textContent = String(cards.size);
 }
 
 async function refresh() {
