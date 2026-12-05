@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AppCast</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #111; }
+  body { display: grid; place-items: center; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; background: #111; }
+  #status {
+    position: fixed; inset: auto 0 24px 0; text-align: center;
+    font: 13px/1.6 -apple-system, system-ui, sans-serif; color: #bbb;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<video id="v" autoplay playsinline muted></video>
+<div id="status">连接中…</div>
+<script type="module">
+const video = document.getElementById('v');
+const statusEl = document.getElementById('status');
+
+function show(text) {
+  statusEl.textContent = text;
+  statusEl.style.display = text ? '' : 'none';
+}
+
+async function waitIce(pc, timeoutMs = 3000) {
+  if (pc.iceGatheringState === 'complete') return;
+  await new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, timeoutMs);
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') done();
+    });
+  });
+}
+
+async function start() {
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+
+  pc.ontrack = (event) => {
+    video.srcObject = event.streams[0];
+    show('');
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState !== 'connected') show(pc.connectionState);
+  };
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await waitIce(pc);
+
+  const res = await fetch('/offer', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sdp: pc.localDescription.sdp }),
+  });
+  if (!res.ok) { show('信令失败 ' + res.status); return; }
+  const { sdp } = await res.json();
+  await pc.setRemoteDescription({ type: 'answer', sdp });
+
+  video.play().catch(() => show('点一下画面以开始播放'));
+}
+
+// 给测试和自动化用。
+window.__appcast = {
+  state: () => ({
+    connection: video.srcObject ? 'stream' : 'none',
+    width: video.videoWidth,
+    height: video.videoHeight,
+    readyState: video.readyState,
+    currentTime: video.currentTime,
+    status: statusEl.textContent,
+  }),
+};
+
+start().catch((e) => show(String(e)));
+</script>
+</body>
+</html>

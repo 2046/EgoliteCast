@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://appcast.local/schema/session.schema.json",
+  "title": "CastSession",
+  "description": "一个投屏会话。owner 是不透明 principal，由身份 provider 解析得到。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "id", "owner", "state", "createdAt", "capture", "input", "transport"],
+  "properties": {
+    "v": { "const": 0 },
+    "id": { "type": "string", "pattern": "^[a-z0-9]{8,32}$" },
+    "owner": { "type": "string", "minLength": 1 },
+    "account": {
+      "type": ["string", "null"],
+      "description": "Ego profile 名；个人场景可为 null"
+    },
+    "label": { "type": "string", "maxLength": 80 },
+    "state": {
+      "enum": ["provisioning", "idle", "agent_working", "human_controlling", "ended"]
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend"],
+      "properties": {
+        "backend": { "const": "window" },
+        "pid": { "type": ["integer", "null"] },
+        "windowId": { "type": ["integer", "null"] },
+        "profile": { "type": ["string", "null"] },
+        "pixelWidth": { "type": "integer" },
+        "pixelHeight": { "type": "integer" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend"],
+      "properties": {
+        "backend": { "enum": ["cdp", "synthetic"] },
+        "taskSpaceId": { "type": ["string", "null"] }
+      }
+    },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["tailnet", "lan"] },
+        "interface": { "type": "string" },
+        "addresses": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "viewers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["deviceId", "mode", "since"],
+        "properties": {
+          "deviceId": { "type": "string" },
+          "mode": { "enum": ["watch", "control"] },
+          "since": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://appcast.local/schema/input.schema.json",
+  "title": "ViewerInput",
+  "description": "观众端发往 relay 的输入与接管事件。坐标归一化到 [0,1]，与会话分辨率解耦。",
+  "type": "object",
+  "required": ["v", "seq", "type", "t"],
+  "properties": {
+    "v": { "const": 0 },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "单调递增；接收端丢弃乱序与重复"
+    },
+    "t": { "type": "string", "format": "date-time" },
+    "type": {
+      "enum": [
+        "pointer.move",
+        "pointer.click",
+        "pointer.wheel",
+        "key",
+        "text.insert",
+        "control"
+      ]
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/pointerMove" },
+    { "$ref": "#/$defs/pointerClick" },
+    { "$ref": "#/$defs/pointerWheel" },
+    { "$ref": "#/$defs/key" },
+    { "$ref": "#/$defs/text" },
+    { "$ref": "#/$defs/control" }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "pointerMove": {
+      "properties": {
+        "type": { "const": "pointer.move" },
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "required": ["x", "y"]
+    },
+    "pointerClick": {
+      "properties": {
+        "type": { "const": "pointer.click" },
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "button": { "enum": ["left", "middle", "right"], "default": "left" },
+        "count": { "enum": [1, 2], "default": 1 },
+        "label": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "动作描述，仅用于展示与审计，不影响执行"
+        }
+      },
+      "required": ["x", "y"]
+    },
+    "pointerWheel": {
+      "properties": {
+        "type": { "const": "pointer.wheel" },
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dx": { "type": "number", "default": 0 },
+        "dy": { "type": "number" }
+      },
+      "required": ["x", "y", "dy"]
+    },
+    "key": {
+      "properties": {
+        "type": { "const": "key" },
+        "key": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "action": { "enum": ["down", "up", "press"], "default": "press" }
+      },
+      "required": ["key"]
+    },
+    "text": {
+      "properties": {
+        "type": { "const": "text.insert" },
+        "text": { "type": "string", "maxLength": 4096 },
+        "commit": {
+          "type": "boolean",
+          "default": true,
+          "description": "IME 组合确认后才为 true；false 表示预编辑，接收端应丢弃"
+        }
+      },
+      "required": ["text"]
+    },
+    "control": {
+      "properties": {
+        "type": { "const": "control" },
+        "action": { "enum": ["request", "release", "granted", "denied"] }
+      },
+      "required": ["action"]
+    }
+  }
+}

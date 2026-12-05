@@ -1,0 +1,13 @@
+.DS_Store
+data/
+*.log
+*.log.*
+build/
+.build/
+dist/
+node_modules/
+.venv/
+relay/appcast-relay
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+DerivedData/

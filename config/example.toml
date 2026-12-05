@@ -1,0 +1,33 @@
+# AppCast host 配置示例
+# 真实配置放在 APPCAST_HOME/config.toml，不放仓库里。
+
+[host]
+# auto：按 tailnet / 内网自动选网卡；也可以写死一个地址
+bind = "auto"
+http_port = 8787
+# whois：tailnet 身份（个人 Mini）
+# capability：一次性链接 + 设备凭证（公司 Mini）
+authn = "whois"
+# tailnet | lan
+transport = "tailnet"
+
+[capture]
+# 只有一种：ScreenCaptureKit 窗口采集
+backend = "window"
+max_width = 1920
+max_height = 1200
+fps = 30
+
+[input]
+# cdp：Ego 这类能拿到 taskSpace 的实例，精度和时序最好
+# synthetic：其他窗口，CGEvent / AX
+backend = "cdp"
+
+[video]
+initial_bitrate_kbps = 1800
+min_bitrate_kbps = 400
+max_bitrate_kbps = 2000
+
+# 账户 → Ego profile。公司场景每个账户一行；个人场景留空即可。
+[accounts]
+# "me" = "me"

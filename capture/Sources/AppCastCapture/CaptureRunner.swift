@@ -1,0 +1,190 @@
+import Foundation
+import Darwin
+import CoreMedia
+import ScreenCaptureKit
+
+protocol FrameSink: AnyObject {
+    var destination: String { get }
+    var frames: Int { get }
+    var keyframes: Int { get }
+    var bytes: Int { get }
+    func write(payload: Data, key: Bool, ptsUs: Int64)
+    func close()
+}
+
+/// 写 Annex B 到文件。关键帧前已经由 Encoder 贴好 SPS/PPS。
+final class FileSink: FrameSink {
+    private let url: URL
+    private let handle: FileHandle
+    private let lock = NSLock()
+    private(set) var bytes = 0
+    private(set) var frames = 0
+    private(set) var keyframes = 0
+
+    var destination: String { url.path }
+
+    init(url: URL) throws {
+        self.url = url
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        handle = try FileHandle(forWritingTo: url)
+    }
+
+    func write(payload: Data, key: Bool, ptsUs: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        handle.write(payload)
+        bytes += payload.count
+        frames += 1
+        if key { keyframes += 1 }
+    }
+
+    func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        try? handle.close()
+    }
+}
+
+/// 写帧到 relay 的 Unix socket。
+///
+/// 封装：u32 总长 | u32 头长 | JSON 头 | H.264 Annex B
+final class SocketSink: FrameSink {
+    private let path: String
+    private let width: Int
+    private let height: Int
+    private let fd: Int32
+    private let lock = NSLock()
+    private var seq: Int64 = 0
+    private(set) var bytes = 0
+    private(set) var frames = 0
+    private(set) var keyframes = 0
+
+    var destination: String { "unix:\(path)" }
+
+    init(path: String, width: Int, height: Int) throws {
+        self.path = path
+        self.width = width
+        self.height = height
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw SocketError.make(errno) }
+
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8)
+        guard pathBytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            Darwin.close(fd)
+            throw SocketError.pathTooLong
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dst in
+                for (i, b) in pathBytes.enumerated() { dst[i] = CChar(bitPattern: b) }
+                dst[pathBytes.count] = 0
+            }
+        }
+
+        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let result = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, size) }
+        }
+        guard result == 0 else {
+            let saved = errno
+            Darwin.close(fd)
+            throw SocketError.connect(saved, path)
+        }
+        self.fd = fd
+    }
+
+    func write(payload: Data, key: Bool, ptsUs: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard fd >= 0 else { return }
+
+        seq += 1
+        let header = "{\"v\":0,\"seq\":\(seq),\"ptsUs\":\(ptsUs),\"key\":\(key),\"codec\":\"h264\",\"w\":\(width),\"h\":\(height)}"
+            .data(using: .utf8)!
+
+        var total = UInt32(header.count + payload.count).bigEndian
+        var headLen = UInt32(header.count).bigEndian
+        var out = Data(bytes: &total, count: 4)
+        out.append(Data(bytes: &headLen, count: 4))
+        out.append(header)
+        out.append(payload)
+
+        let ok = out.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return true }
+            var offset = 0
+            while offset < raw.count {
+                let n = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                if n <= 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                offset += n
+            }
+            return true
+        }
+
+        if ok {
+            bytes += out.count
+            frames += 1
+            if key { keyframes += 1 }
+        }
+    }
+
+    func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        _ = Darwin.close(fd)
+    }
+}
+
+enum SocketError: Error, CustomStringConvertible {
+    case make(Int32)
+    case connect(Int32, String)
+    case pathTooLong
+
+    var description: String {
+        switch self {
+        case .make(let e): return "无法创建 socket：\(String(cString: strerror(e)))"
+        case .connect(let e, let p): return "无法连接 relay（\(p)）：\(String(cString: strerror(e)))"
+        case .pathTooLong: return "socket 路径过长"
+        }
+    }
+}
+
+final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let encoder: Encoder
+    private(set) var framesIn = 0
+    private var firstPTS: CMTime?
+
+    init(encoder: Encoder) {
+        self.encoder = encoder
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+                of outputType: SCStreamOutputType) {
+        guard outputType == .screen, sampleBuffer.isValid else { return }
+
+        // idle / blank 帧不送编码器：SCK 在画面静止时会重复标记，送进去只会浪费码流。
+        if let arr = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let raw = arr.first?[SCStreamFrameInfo.status] as? Int,
+           let status = SCFrameStatus(rawValue: raw),
+           status != .complete {
+            return
+        }
+
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if firstPTS == nil { firstPTS = pts }
+        framesIn += 1
+        encoder.encode(pixelBuffer, pts: pts, forceKey: framesIn == 1)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        FileHandle.standardError.write(Data("采集流停止：\(error.localizedDescription)\n".utf8))
+    }
+}
