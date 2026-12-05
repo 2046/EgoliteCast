@@ -18,7 +18,19 @@
 +--------+----------+--------------+------------------+
 ```
 
-两个长度都是大端。总长 = 头长 + payload 长度。加上头长是为了让接收端不必解析 JSON 就能切开。
+`len` 是大端，指 header + payload 的总长度。
+
+## 采集连接的第一帧是 hello
+
+连上 socket 后先发一帧，payload 为空，relay 用它把连接绑定到会话：
+
+```json
+{ "v": 0, "kind": "hello", "session": "me", "account": "me" }
+```
+
+之后才是视频帧。
+
+## 帧头字段header 字段：
 
 ```json
 { "seq": 1, "ptsUs": 0, "key": true, "codec": "h264", "w": 1788, "h": 1200 }

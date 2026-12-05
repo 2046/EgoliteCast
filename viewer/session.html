@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AppCast</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #111; overscroll-behavior: none; }
+  body { display: grid; place-items: center; overflow: hidden; }
+  video {
+    width: 100%; height: 100%; object-fit: contain; background: #111;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+  }
+  #status {
+    position: fixed; inset: auto 0 24px 0; text-align: center;
+    font: 13px/1.6 -apple-system, system-ui, sans-serif; color: #bbb;
+    pointer-events: none;
+  }
+  #ime {
+    position: fixed; left: 0; bottom: 0; width: 1px; height: 1px;
+    opacity: 0; border: 0; padding: 0; resize: none;
+  }
+  body.controlling { outline: 2px solid #3b82f6; outline-offset: -2px; }
+</style>
+</head>
+<body>
+<video id="v" autoplay playsinline muted></video>
+<textarea id="ime" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+<div id="status">连接中…</div>
+<script type="module">
+const video = document.getElementById('v');
+const statusEl = document.getElementById('status');
+const ime = document.getElementById('ime');
+
+const sid = decodeURIComponent(location.pathname.replace(/^\/s\//, '').replace(/\/$/, ''));
+
+let dc = null;
+let seq = 0;
+let composing = false;
+let lastMove = 0;
+
+function show(text) {
+  statusEl.textContent = text;
+  statusEl.style.display = text ? '' : 'none';
+}
+
+function send(event) {
+  if (!dc || dc.readyState !== 'open') return;
+  event.v = 0;
+  event.seq = ++seq;
+  event.t = new Date().toISOString();
+  dc.send(JSON.stringify(event));
+}
+
+// 视频是 object-fit: contain，要把指针位置换算到视频内容区内。
+function normPoint(clientX, clientY) {
+  const r = video.getBoundingClientRect();
+  const vw = video.videoWidth || 1;
+  const vh = video.videoHeight || 1;
+  const scale = Math.min(r.width / vw, r.height / vh);
+  const cw = vw * scale;
+  const ch = vh * scale;
+  const ox = r.left + (r.width - cw) / 2;
+  const oy = r.top + (r.height - ch) / 2;
+  const x = (clientX - ox) / cw;
+  const y = (clientY - oy) / ch;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  return { x, y };
+}
+
+video.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  ime.focus({ preventScroll: true });
+  const p = normPoint(e.clientX, e.clientY);
+  if (!p) return;
+  const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
+  send({ type: 'pointer.click', x: p.x, y: p.y, button, count: 1 });
+});
+
+video.addEventListener('pointermove', (e) => {
+  const now = performance.now();
+  if (now - lastMove < 33) return;
+  lastMove = now;
+  const p = normPoint(e.clientX, e.clientY);
+  if (!p) return;
+  send({ type: 'pointer.move', x: p.x, y: p.y });
+});
+
+video.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const p = normPoint(e.clientX, e.clientY);
+  if (!p) return;
+  send({ type: 'pointer.wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
+}, { passive: false });
+
+video.addEventListener('contextmenu', (e) => e.preventDefault());
+
+const KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'Delete',
+  'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End']);
+
+ime.addEventListener('keydown', (e) => {
+  if (!KEYS.has(e.key)) return;
+  e.preventDefault();
+  send({ type: 'key', key: e.key, action: 'press' });
+});
+
+ime.addEventListener('compositionstart', () => { composing = true; });
+ime.addEventListener('compositionend', (e) => {
+  composing = false;
+  if (e.data) send({ type: 'text.insert', text: e.data, commit: true });
+  ime.value = '';
+});
+
+ime.addEventListener('input', (e) => {
+  if (composing || e.isComposing) return;
+  const value = ime.value;
+  if (!value) return;
+  send({ type: 'text.insert', text: value, commit: true });
+  ime.value = '';
+});
+
+async function waitIce(pc, timeoutMs = 3000) {
+  if (pc.iceGatheringState === 'complete') return;
+  await new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, timeoutMs);
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') done();
+    });
+  });
+}
+
+async function start() {
+  if (!sid) { show('缺少会话 id'); return; }
+
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+
+  dc = pc.createDataChannel('input', { ordered: true });
+  dc.onopen = () => { document.body.classList.add('controlling'); };
+  dc.onclose = () => { document.body.classList.remove('controlling'); };
+  dc.onmessage = (e) => {
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'meta') window.__appcastMeta = msg;
+    } catch {}
+  };
+
+  pc.ontrack = (event) => {
+    video.srcObject = event.streams[0];
+    show('');
+  };
+  pc.onconnectionstatechange = () => {
+    show(pc.connectionState === 'connected' ? '' : pc.connectionState);
+  };
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await waitIce(pc);
+
+  const res = await fetch('/offer?session=' + encodeURIComponent(sid), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sdp: pc.localDescription.sdp }),
+  });
+  if (!res.ok) { show('信令失败 ' + res.status); return; }
+  const { sdp } = await res.json();
+  await pc.setRemoteDescription({ type: 'answer', sdp });
+
+  video.play().catch(() => show('点一下画面以开始播放'));
+}
+
+// 给测试和自动化用。
+window.__appcast = {
+  state: () => ({
+    session: sid,
+    connection: video.srcObject ? 'stream' : 'none',
+    width: video.videoWidth,
+    height: video.videoHeight,
+    readyState: video.readyState,
+    currentTime: video.currentTime,
+    status: statusEl.textContent,
+    dataChannel: dc ? dc.readyState : 'none',
+    seq,
+    meta: window.__appcastMeta || null,
+  }),
+};
+
+start().catch((e) => show(String(e)));
+</script>
+</body>
+</html>

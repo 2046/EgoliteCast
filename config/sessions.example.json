@@ -1,0 +1,4 @@
+[
+  { "id": "me", "account": "me", "cdp": "http://127.0.0.1:9333" },
+  { "id": "alice", "account": "alice", "cdp": "http://127.0.0.1:9334" }
+]

@@ -92,7 +92,7 @@ struct AppCastCapture {
 
         let sink: FrameSink
         if let socketPath = o.socketPath {
-            sink = try SocketSink(path: socketPath, width: w, height: h)
+            sink = try SocketSink(path: socketPath, session: o.session, account: o.account, width: w, height: h)
         } else {
             let path = o.outPath ?? (NSTemporaryDirectory() + "appcast-capture.h264")
             sink = try FileSink(url: URL(fileURLWithPath: path))

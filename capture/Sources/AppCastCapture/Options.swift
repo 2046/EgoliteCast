@@ -17,6 +17,8 @@ struct Options {
     var bitrate = 8_000_000
     var outPath: String?
     var socketPath: String?
+    var session = "s1"
+    var account = ""
     var metricsPath: String?
 
     static let usage = """
@@ -36,6 +38,8 @@ struct Options {
       --bitrate-bps <n>      平均码率，默认 8000000
       --out <path>           输出 .h264（Annex B），默认临时目录
       --socket <path>        输出到 relay 的 Unix socket（优先于 --out）
+      --session <id>         会话 id，relay 据此分发；默认 s1
+      --account <name>       账户标识，随 hello 一起上报
       --metrics <path>       把结果 JSON 同时写到该路径
     """
 
@@ -81,6 +85,10 @@ struct Options {
                 o.outPath = try next("--out")
             case "--socket":
                 o.socketPath = try next("--socket")
+            case "--session":
+                o.session = try next("--session")
+            case "--account":
+                o.account = try next("--account")
             case "--metrics":
                 o.metricsPath = try next("--metrics")
             case "-h", "--help":

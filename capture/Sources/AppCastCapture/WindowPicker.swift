@@ -27,7 +27,7 @@ func listWindows(_ content: SCShareableContent) {
         let bid = app?.bundleIdentifier ?? "-"
         let frame = w.frame
         let size = String(format: "%4.0f×%-4.0f", frame.width, frame.height)
-        print("      \(app?.processID ?? 0)\t\(w.windowID)\t\(size)\t\(name) [\(bid)] \(w.title ?? "")")
+        print("      \(app?.processID ?? 0)\t\(w.windowID)\t\(size)\t\(w.isOnScreen ? "on " : "off")\t\(name) [\(bid)] \(w.title ?? "")")
     }
     print("共 \(windows.count) 个窗口")
 }
@@ -44,8 +44,11 @@ func pickWindow(_ content: SCShareableContent, _ o: Options) throws -> SCWindow 
         return w.frame.width >= 32 && w.frame.height >= 32
     }
 
-    // 同一应用多个窗口时，取面积最大的那个，并打印全部候选，避免猜错。
-    candidates.sort { ($0.frame.width * $0.frame.height) > ($1.frame.width * $1.frame.height) }
+    // 优先在屏上的窗口：屏外的窗口常常采不到帧。同组里再取面积最大的。
+    candidates.sort { a, b in
+        if a.isOnScreen != b.isOnScreen { return a.isOnScreen }
+        return (a.frame.width * a.frame.height) > (b.frame.width * b.frame.height)
+    }
 
     guard let chosen = candidates.first else {
         let what = [o.pid.map { "pid=\($0)" }, o.bundleID.map { "bundle=\($0)" }, o.title.map { "title=\($0)" }]
@@ -58,6 +61,9 @@ func pickWindow(_ content: SCShareableContent, _ o: Options) throws -> SCWindow 
         for w in candidates.prefix(5) {
             print("  \(w.windowID)  \(String(format: "%.0f×%.0f", w.frame.width, w.frame.height))  \(w.title ?? "")")
         }
+    }
+    if !chosen.isOnScreen {
+        FileHandle.standardError.write(Data("警告：窗口不在屏上（最小化或在别的 Space），大概率采不到帧\n".utf8))
     }
     if chosen.frame.width < 64 || chosen.frame.height < 64 { throw PickError.tooSmall }
     return chosen

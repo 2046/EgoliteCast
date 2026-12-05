@@ -6,80 +6,56 @@
 <title>AppCast</title>
 <style>
   :root { color-scheme: dark; }
-  html, body { margin: 0; height: 100%; background: #111; }
-  body { display: grid; place-items: center; overflow: hidden; }
-  video { width: 100%; height: 100%; object-fit: contain; background: #111; }
-  #status {
-    position: fixed; inset: auto 0 24px 0; text-align: center;
-    font: 13px/1.6 -apple-system, system-ui, sans-serif; color: #bbb;
-    pointer-events: none;
-  }
+  html, body { margin: 0; min-height: 100%; background: #111; }
+  body { font: 15px/1.6 -apple-system, system-ui, sans-serif; color: #ddd; padding: 16px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 8px 0 16px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  a { display: block; padding: 14px 16px; border-radius: 10px; background: #1c1c1e;
+      color: inherit; text-decoration: none; }
+  a.live { border-left: 3px solid #3b82f6; }
+  .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .id { font-weight: 600; }
+  .muted { color: #8e8e93; font-size: 13px; }
+  .empty { color: #8e8e93; }
 </style>
 </head>
 <body>
-<video id="v" autoplay playsinline muted></video>
-<div id="status">连接中…</div>
+<h1>AppCast</h1>
+<ul id="list"><li class="empty">加载中…</li></ul>
 <script type="module">
-const video = document.getElementById('v');
-const statusEl = document.getElementById('status');
+const list = document.getElementById('list');
 
-function show(text) {
-  statusEl.textContent = text;
-  statusEl.style.display = text ? '' : 'none';
+function render(sessions) {
+  if (!sessions.length) {
+    list.innerHTML = '<li class="empty">还没有会话。relay 需要配置一个会话并连上采集。</li>';
+    return;
+  }
+  list.innerHTML = '';
+  for (const s of sessions) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = '/s/' + encodeURIComponent(s.id);
+    if (s.capture) a.className = 'live';
+    const size = s.width ? `${s.width}×${s.height}` : '无信号';
+    a.innerHTML = `
+      <div class="row"><span class="id">${s.account || s.id}</span><span class="muted">${s.state}</span></div>
+      <div class="row"><span class="muted">${size}</span><span class="muted">观众 ${s.viewers}</span></div>`;
+    li.appendChild(a);
+    list.appendChild(li);
+  }
 }
 
-async function waitIce(pc, timeoutMs = 3000) {
-  if (pc.iceGatheringState === 'complete') return;
-  await new Promise((resolve) => {
-    const done = () => { clearTimeout(timer); resolve(); };
-    const timer = setTimeout(done, timeoutMs);
-    pc.addEventListener('icegatheringstatechange', () => {
-      if (pc.iceGatheringState === 'complete') done();
-    });
-  });
+async function refresh() {
+  try {
+    const res = await fetch('/sessions', { cache: 'no-store' });
+    render(await res.json());
+  } catch (e) {
+    list.innerHTML = '<li class="empty">无法连接 relay</li>';
+  }
 }
 
-async function start() {
-  const pc = new RTCPeerConnection({ iceServers: [] });
-  pc.addTransceiver('video', { direction: 'recvonly' });
-
-  pc.ontrack = (event) => {
-    video.srcObject = event.streams[0];
-    show('');
-  };
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState !== 'connected') show(pc.connectionState);
-  };
-
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  await waitIce(pc);
-
-  const res = await fetch('/offer', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sdp: pc.localDescription.sdp }),
-  });
-  if (!res.ok) { show('信令失败 ' + res.status); return; }
-  const { sdp } = await res.json();
-  await pc.setRemoteDescription({ type: 'answer', sdp });
-
-  video.play().catch(() => show('点一下画面以开始播放'));
-}
-
-// 给测试和自动化用。
-window.__appcast = {
-  state: () => ({
-    connection: video.srcObject ? 'stream' : 'none',
-    width: video.videoWidth,
-    height: video.videoHeight,
-    readyState: video.readyState,
-    currentTime: video.currentTime,
-    status: statusEl.textContent,
-  }),
-};
-
-start().catch((e) => show(String(e)));
+refresh();
+setInterval(refresh, 3000);
 </script>
 </body>
 </html>

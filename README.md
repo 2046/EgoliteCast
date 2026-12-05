@@ -11,9 +11,11 @@
 
 ## 现在的状态
 
-骨架已建，`capture/` 和 `relay/` 已经打通：ScreenCaptureKit → VideoToolbox → Unix socket → pion WebRTC → 浏览器 `<video>`。
+骨架已建，`capture/` 和 `relay/` 已经打通：ScreenCaptureKit → VideoToolbox → Unix socket → pion WebRTC → 浏览器 `<video>`；观众端的鼠标和键盘经 DataChannel 走到 CDP `Input`。
 
-还没做：输入、身份、会话注册表、手机端验证。
+relay 现在是**多会话**的：每个采集连接用 hello 声明 session id，观众端按 `/s/<id>` 进入，`/` 是会话索引。
+
+还没做：身份与权限过滤、手机端验证、多观众与控制权仲裁。
 
 ## 先读什么
 

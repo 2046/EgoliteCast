@@ -61,7 +61,7 @@ final class SocketSink: FrameSink {
 
     var destination: String { "unix:\(path)" }
 
-    init(path: String, width: Int, height: Int) throws {
+    init(path: String, session: String, account: String, width: Int, height: Int) throws {
         self.path = path
         self.width = width
         self.height = height
@@ -96,6 +96,35 @@ final class SocketSink: FrameSink {
             throw SocketError.connect(saved, path)
         }
         self.fd = fd
+
+        // 第一帧是 hello：relay 靠它认出这是哪个会话。
+        let accountField = account.isEmpty ? "" : ",\"account\":\"\(account)\""
+        let hello = "{\"v\":0,\"kind\":\"hello\",\"session\":\"\(session)\"\(accountField)}"
+            .data(using: .utf8)!
+        writeFrame(header: hello, payload: Data())
+    }
+
+    private func writeFrame(header: Data, payload: Data) {
+        var total = UInt32(header.count + payload.count).bigEndian
+        var headLen = UInt32(header.count).bigEndian
+        var out = Data(bytes: &total, count: 4)
+        out.append(Data(bytes: &headLen, count: 4))
+        out.append(header)
+        out.append(payload)
+
+        _ = out.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return true }
+            var offset = 0
+            while offset < raw.count {
+                let n = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                if n <= 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                offset += n
+            }
+            return true
+        }
     }
 
     func write(payload: Data, key: Bool, ptsUs: Int64) {
