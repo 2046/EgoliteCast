@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"sync"
@@ -208,6 +209,15 @@ type inputEvent struct {
 	Commit *bool   `json:"commit"`
 }
 
+// clampWheel 把滚轮增量钳到 [-1000, 1000]。NaN / ±Inf 一律当 0。
+// JSON 里的 null 解成 float64 的零值，也不会进 IsNaN 分支，两端都安全。
+func clampWheel(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return math.Max(-1000, math.Min(1000, v))
+}
+
 var keyTable = map[string]struct {
 	code string
 	vk   int
@@ -289,7 +299,8 @@ func (s *session) handleInput(raw []byte) {
 			return
 		}
 		c.call("Input.dispatchMouseEvent", map[string]any{
-			"type": "mouseWheel", "x": x, "y": y, "deltaX": ev.DX, "deltaY": ev.DY,
+			"type": "mouseWheel", "x": x, "y": y,
+			"deltaX": clampWheel(ev.DX), "deltaY": clampWheel(ev.DY),
 		}, time.Second)
 
 	case "text.insert":
