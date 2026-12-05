@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard let wid = windowID else {
-            failWatch(req, "Window is minimized or on another Space")
+            failWatch(req, "Window not found (minimized or closed)")
             return
         }
 
@@ -286,10 +286,19 @@ final class UnwatchListener {
 
 // MARK: - 找窗口
 
-/// 用 CGWindowList 按 bounds（±4px）认窗口，认不到再按标题；只认在屏的普通窗口。
+/// 用 CGWindowList 按 bounds（±4px）认窗口，认不到再按标题。
+/// 先找在屏窗口；ego 的其它 Space 窗口在桌面之外（on=false），所以再退回全量窗口。
 enum WindowLocator {
     static func findWindow(pid: Int32, bounds: WatchRequest.Bounds?, title: String?) -> UInt32? {
-        let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        find(pid: pid, bounds: bounds, title: title, onScreenOnly: true)
+            ?? find(pid: pid, bounds: bounds, title: title, onScreenOnly: false)
+    }
+
+    private static func find(pid: Int32, bounds: WatchRequest.Bounds?, title: String?,
+                             onScreenOnly: Bool) -> UInt32? {
+        let opts: CGWindowListOption = onScreenOnly
+            ? [.optionOnScreenOnly, .excludeDesktopElements]
+            : [.optionAll, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }

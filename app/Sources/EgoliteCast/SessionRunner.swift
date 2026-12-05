@@ -70,7 +70,9 @@ final class SessionRunner {
             let (query, pid) = target()
             var cfg = CaptureConfig()
             cfg.query = query
-            cfg.query.requireOnScreen = true
+            // Space 会话是钉死窗口的：ego 的其它 Space 就在桌面之外，也该照采。
+            // 只有按 pid/bundle 找窗口的旧会话才要求在屏。
+            cfg.query.requireOnScreen = pinnedWindowID == nil
             cfg.socketPath = socketPath
             cfg.session = config.id
             cfg.account = config.account
@@ -101,9 +103,10 @@ final class SessionRunner {
                 setStatus("Live")
                 while !Task.isCancelled && !streamFailed && isAlive(pid) {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    // 窗口最小化或切走后 ScreenCaptureKit 不再出帧，主动重启等待。
+                    // 非 Space 会话：窗口最小化或切走后 ScreenCaptureKit 不再出帧，主动重启等待。
+                    // Space 会话钉的是 ego 窗口，其它 Space 本来就在桌面之外，要一直采。
                     let win = engine.snapshot.windowID
-                    if win > 0 && !isOnScreen(win) {
+                    if pinnedWindowID == nil, win > 0, !isOnScreen(win) {
                         setStatus("Window is off-screen, waiting")
                         break
                     }

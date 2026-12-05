@@ -70,7 +70,7 @@ func pickWindow(_ content: SCShareableContent, _ q: WindowQuery) throws -> SCWin
         return w.frame.width >= 32 && w.frame.height >= 32
     }
 
-    // 优先在屏上的窗口：屏外的窗口常常采不到帧。同组里再取面积最大的。
+    // 优先在屏上的窗口；ego 的其它 Space 在桌面之外，也能照常出帧。同组里再取面积最大的。
     candidates.sort { a, b in
         if a.isOnScreen != b.isOnScreen { return a.isOnScreen }
         return (a.frame.width * a.frame.height) > (b.frame.width * b.frame.height)
@@ -84,7 +84,7 @@ func pickWindow(_ content: SCShareableContent, _ q: WindowQuery) throws -> SCWin
         throw PickError.noMatch(q.description + (q.requireOnScreen ? " (no on-screen window: minimized or on another Space)" : ""))
     }
     if !chosen.isOnScreen {
-        logStderr("Warning: window is off-screen (minimized or on another Space); frames will likely be empty")
+        logStderr("Note: capturing an off-screen window (another Space); frames stall only if it is minimized")
     }
     if chosen.frame.width < 64 || chosen.frame.height < 64 { throw PickError.tooSmall }
     return chosen
