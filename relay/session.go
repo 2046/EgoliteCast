@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -36,6 +37,14 @@ type session struct {
 	cdpOnce sync.Once
 
 	started time.Time
+
+	titleMu   sync.Mutex
+	pageTitle string
+
+	// 预览截图缓存：3 秒内复用；prevMu 同时用来串行化并发截图请求。
+	prevMu   sync.Mutex
+	prevJPEG []byte
+	prevAt   time.Time
 
 	statsMu     sync.Mutex
 	stats       captureStats
@@ -73,6 +82,7 @@ func (s *session) startCDP() {
 	s.cdpOnce.Do(func() {
 		go s.ensureCDP()
 		go s.refreshMetrics()
+		go s.refreshTitle()
 	})
 }
 
@@ -88,11 +98,97 @@ func (s *session) ensureCDP() {
 				log.Printf("[%s] CDP 不可用，3 秒后重试: %v", s.id, err)
 			} else {
 				s.cdp.Store(c2)
+				if target.Title != "" {
+					s.setPageTitle(target.Title)
+				}
 				log.Printf("[%s] CDP 已连接: %q %s", s.id, target.Title, target.URL)
 			}
 		}
 		time.Sleep(3 * time.Second)
 	}
+}
+
+func (s *session) setPageTitle(t string) {
+	s.titleMu.Lock()
+	s.pageTitle = t
+	s.titleMu.Unlock()
+}
+
+// title 返回当前页面标题，供 /sessions 展示。
+func (s *session) title() string {
+	s.titleMu.Lock()
+	defer s.titleMu.Unlock()
+	return s.pageTitle
+}
+
+// refreshTitle 每 5 秒用 CDP 读一次 document.title：
+// dialCDP 拿到的 target.Title 只在连接那一刻是新的，页面导航后它不会变。
+func (s *session) refreshTitle() {
+	for {
+		c := s.cdp.Load()
+		if c != nil && !c.closed.Load() {
+			if t, err := pageTitle(c); err == nil && t != "" {
+				s.setPageTitle(t)
+			}
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+func pageTitle(c *cdpClient) (string, error) {
+	raw, err := c.call("Runtime.evaluate", map[string]any{
+		"expression": "document.title", "returnByValue": true,
+	}, 2*time.Second)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", err
+	}
+	return res.Result.Value, nil
+}
+
+// preview 返回会话页面的 JPEG 截图（只截视口）。
+// 3 秒内复用缓存；prevMu 在截图期间是持着的，所以并发请求会串行等同一个结果。
+func (s *session) preview() ([]byte, error) {
+	s.prevMu.Lock()
+	defer s.prevMu.Unlock()
+
+	if len(s.prevJPEG) > 0 && time.Since(s.prevAt) < 3*time.Second {
+		return s.prevJPEG, nil
+	}
+
+	c := s.cdp.Load()
+	if c == nil || c.closed.Load() {
+		return nil, fmt.Errorf("CDP 不可用")
+	}
+	raw, err := c.call("Page.captureScreenshot", map[string]any{
+		"format": "jpeg", "quality": 70,
+	}, 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	jpeg, err := base64.StdEncoding.DecodeString(res.Data)
+	if err != nil {
+		return nil, fmt.Errorf("截图解码失败: %w", err)
+	}
+	if len(jpeg) == 0 {
+		return nil, fmt.Errorf("截图为空")
+	}
+	s.prevJPEG = jpeg
+	s.prevAt = time.Now()
+	return jpeg, nil
 }
 
 func (s *session) broadcast(hdr frameHeader, payload []byte) {
@@ -187,6 +283,7 @@ func (s *session) snapshot() map[string]any {
 		"height":         s.height.Load(),
 		"lastFrameAgoMs": agoMs,
 		"profile":        profile,
+		"title":          s.title(),
 	}
 }
 

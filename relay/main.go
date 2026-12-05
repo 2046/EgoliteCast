@@ -158,6 +158,32 @@ func handleSessions(reg *registry, a *auth) http.HandlerFunc {
 	}
 }
 
+// handlePreview 返回首页卡片用的静态预览（JPEG）。截图失败一律 503，让前端走占位。
+func handlePreview(reg *registry, a *auth) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/preview/")
+		s := reg.get(id)
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if !a.canView(r, s) {
+			http.Error(w, "没有权限", http.StatusForbidden)
+			return
+		}
+		jpeg, err := s.preview()
+		if err != nil {
+			w.Header().Set("Cache-Control", "max-age=3")
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Content-Length", fmt.Sprint(len(jpeg)))
+		w.Header().Set("Cache-Control", "max-age=3")
+		w.Write(jpeg)
+	}
+}
+
 func handleHealth(reg *registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessions := reg.list()
@@ -428,6 +454,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/sessions", handleSessions(reg, authn))
+	mux.HandleFunc("/preview/", handlePreview(reg, authn))
 	mux.HandleFunc("/health", handleHealth(reg))
 	mux.HandleFunc("/offer", handleOffer(reg, authn))
 	mux.HandleFunc("/s/", func(w http.ResponseWriter, r *http.Request) {

@@ -7,41 +7,180 @@
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; min-height: 100%; background: #111; }
-  body { font: 15px/1.6 -apple-system, system-ui, sans-serif; color: #ddd; padding: 16px; }
-  h1 { font-size: 18px; font-weight: 600; margin: 8px 0 16px; }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-  a { display: block; padding: 14px 16px; border-radius: 10px; background: #1c1c1e;
-      color: inherit; text-decoration: none; }
-  a.live { border-left: 3px solid #3b82f6; }
-  .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-  .id { font-weight: 600; }
-  .muted { color: #8e8e93; font-size: 13px; }
+  body { font: 15px/1.6 -apple-system, system-ui, sans-serif; color: #ddd; padding: 20px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 4px 0 18px; }
+
+  /* 三列卡片网格；窄屏降两列 / 一列 */
+  .grid {
+    display: grid; gap: 16px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  @media (max-width: 860px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .card {
+    display: block; border-radius: 12px; overflow: hidden;
+    background: #1c1c1e; color: inherit; text-decoration: none;
+    border: 1px solid rgba(255,255,255,.06);
+    transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+    will-change: transform;
+  }
+  .card:hover { border-color: rgba(255,255,255,.16); }
+  /* 点击后先放大，再跳转 */
+  .card.zooming {
+    transform: scale(1.04);
+    box-shadow: 0 12px 40px rgba(0,0,0,.55);
+    border-color: rgba(59,130,246,.5);
+  }
+
+  .thumb {
+    position: relative; aspect-ratio: 3 / 2; background: #1c1c1e;
+    display: grid; place-items: center; overflow: hidden;
+  }
+  .thumb img {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+    opacity: 0; transition: opacity 200ms ease;
+  }
+  .thumb img.ready { opacity: 1; }
+  .thumb .ph {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: #8e8e93; font-size: 12px; text-align: center; padding: 0 12px;
+  }
+  .live {
+    position: absolute; top: 8px; left: 8px; z-index: 1;
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 7px; border-radius: 999px;
+    background: rgba(0,0,0,.55); font-size: 10px; letter-spacing: .04em;
+    text-transform: uppercase; color: #d1d5db;
+  }
+  .live::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%; background: #4b5563;
+  }
+  .live.on::before { background: #3b82f6; }
+
+  .title {
+    padding: 10px 12px 12px;
+    font-size: 13px; line-height: 1.4;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .empty { color: #8e8e93; }
 </style>
 </head>
 <body>
 <h1>EgoliteCast</h1>
-<ul id="list"><li class="empty">Loading…</li></ul>
-<script type="module">
-const list = document.getElementById('list');
+<div id="grid" class="grid"></div>
+<p id="empty" class="empty" hidden>No sessions yet. Configure a session in the relay and attach a capture.</p>
 
-function render(sessions) {
-  if (!sessions.length) {
-    list.innerHTML = '<li class="empty">No sessions yet. Configure a session in the relay and attach a capture.</li>';
-    return;
+<script type="module">
+const grid = document.getElementById('grid');
+const emptyEl = document.getElementById('empty');
+
+/// 每张卡按会话 id 复用 DOM，避免每 3 秒整块重建导致闪烁。
+const cards = new Map();
+
+/// 预览图 URL 带 5 秒时间桶：同一个桶里不重发请求，过了桶才换图。
+function previewURL(id) {
+  const bucket = Math.floor(Date.now() / 5000);
+  return '/preview/' + encodeURIComponent(id) + '?t=' + bucket;
+}
+
+function label(s) {
+  return s.title || s.account || s.id;
+}
+
+function createCard(s) {
+  const a = document.createElement('a');
+  a.className = 'card';
+  a.href = '/s/' + encodeURIComponent(s.id);
+
+  const thumb = document.createElement('div');
+  thumb.className = 'thumb';
+
+  const live = document.createElement('span');
+  live.className = 'live';
+  live.textContent = 'Live';
+
+  const img = document.createElement('img');
+  img.alt = '';
+  img.decoding = 'async';
+  img.loading = 'lazy';
+
+  const ph = document.createElement('div');
+  ph.className = 'ph';
+  ph.textContent = 'No preview';
+
+  img.addEventListener('load', () => {
+    img.classList.add('ready');
+    ph.hidden = true;
+  });
+  // 加载失败不留破图，退回占位文字
+  img.addEventListener('error', () => {
+    img.classList.remove('ready');
+    img.removeAttribute('src');
+    ph.hidden = false;
+    ph.textContent = 'Preview unavailable';
+  });
+
+  thumb.append(img, ph, live);
+
+  const title = document.createElement('div');
+  title.className = 'title';
+
+  a.append(thumb, title);
+
+  // 点击：先放大再跳转
+  a.addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;  // 让「新标签打开」照常
+    e.preventDefault();
+    if (a.classList.contains('zooming')) return;
+    a.classList.add('zooming');
+    setTimeout(() => { location.href = a.href; }, 180);
+  });
+
+  const node = { a, img, ph, live, title, bucket: -1, srcId: null };
+  cards.set(s.id, node);
+  return node;
+}
+
+function syncCard(node, s) {
+  const t = label(s);
+  if (node.title.textContent !== t) node.title.textContent = t;
+  node.a.title = t;
+
+  node.live.classList.toggle('on', !!s.capture);
+
+  // 图只在时间桶变化（或换会话）时才换，避免每次都重新请求
+  const bucket = Math.floor(Date.now() / 5000);
+  if (node.bucket !== bucket || node.srcId !== s.id) {
+    node.bucket = bucket;
+    node.srcId = s.id;
+    node.img.src = previewURL(s.id);
   }
-  list.innerHTML = '';
-  for (const s of sessions) {
-    const li = document.createElement('li');
-    const a = document.createElement('a');
-    a.href = '/s/' + encodeURIComponent(s.id);
-    if (s.capture) a.className = 'live';
-    const size = s.width ? `${s.width}×${s.height}` : 'No signal';
-    a.innerHTML = `
-      <div class="row"><span class="id">${s.account || s.id}</span><span class="muted">${s.state}</span></div>
-      <div class="row"><span class="muted">${size}</span><span class="muted">Viewers ${s.viewers}</span></div>`;
-    li.appendChild(a);
-    list.appendChild(li);
+}
+
+function render(list) {
+  emptyEl.hidden = list.length > 0;
+  const seen = new Set();
+
+  for (const s of list) {
+    seen.add(s.id);
+    let node = cards.get(s.id);
+    if (!node) {
+      node = createCard(s);
+      grid.appendChild(node.a);
+    }
+    syncCard(node, s);
+  }
+
+  // 消失的会话把卡片摘掉
+  for (const [id, node] of cards) {
+    if (seen.has(id)) continue;
+    node.a.remove();
+    cards.delete(id);
   }
 }
 
@@ -49,13 +188,27 @@ async function refresh() {
   try {
     const res = await fetch('/sessions', { cache: 'no-store' });
     render(await res.json());
-  } catch (e) {
-    list.innerHTML = '<li class="empty">Cannot reach relay</li>';
+    emptyEl.textContent = 'No sessions yet. Configure a session in the relay and attach a capture.';
+  } catch (err) {
+    emptyEl.hidden = false;
+    emptyEl.textContent = 'Cannot reach relay';
   }
 }
 
 refresh();
 setInterval(refresh, 3000);
+
+// 预览图每 5 秒换一次（会话列表仍按 3 秒刷新）
+setInterval(() => {
+  const bucket = Math.floor(Date.now() / 5000);
+  for (const node of cards.values()) {
+    if (node.bucket === bucket) continue;
+    const id = node.srcId;
+    if (!id) continue;
+    node.bucket = bucket;
+    node.img.src = previewURL(id);
+  }
+}, 1000);
 </script>
 </body>
 </html>
