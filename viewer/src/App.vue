@@ -6,7 +6,6 @@ import SpaceOverlay from './components/SpaceOverlay.vue';
 const spaces = ref([]);
 const starting = reactive({});     // spaceId -> true
 const errors = reactive({});       // spaceId -> message
-const versions = reactive({});     // spaceId -> 缩略图版本（哈希）
 const overlay = ref(null);         // { spaceId, title }
 const emptyText = ref('Loading…');
 
@@ -21,15 +20,11 @@ function connectEvents() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'hello') {
-      // 先写版本号再写卡片列表，否则首帧会先用无版本 URL 拉一遍图
-      Object.assign(versions, msg.previews || {});
       spaces.value = msg.spaces || [];
       emptyText.value = READY_TEXT;
     } else if (msg.type === 'spaces') {
       spaces.value = msg.spaces || [];
       emptyText.value = READY_TEXT;
-    } else if (msg.type === 'preview') {
-      versions[msg.id] = msg.hash;
     }
   };
   events.onerror = () => {
@@ -100,7 +95,6 @@ onBeforeUnmount(() => {
           v-for="s in spaces"
           :key="s.id"
           :space="s"
-          :version="versions[s.id] || ''"
           :starting="!!starting[s.id]"
           :error="errors[s.id] || ''"
           @open="openSpace"

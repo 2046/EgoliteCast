@@ -166,22 +166,17 @@ func handleSessions(reg *registry, a *auth) http.HandlerFunc {
 }
 
 // handlePreview 返回首页卡片用的静态预览（JPEG）。截图失败一律 503，让前端走占位。
-func handlePreview(reg *registry, a *auth, hub *previewHub) http.HandlerFunc {
+func handlePreview(reg *registry, a *auth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/preview/")
-		s := reg.get(id)
-		if s != nil && !a.canView(r, s) {
-			http.Error(w, "没有权限", http.StatusForbidden)
-			return
-		}
 		var jpeg []byte
 		var err error
-		if cached, hash, ok := hub.snapshot(id); ok {
-			// 轮询已经截好了这一张，直接给，版本用于前端判断有没有变化
-			jpeg = cached
-			w.Header().Set("ETag", `"`+hash+`"`)
-		} else if s != nil {
+		if s := reg.get(id); s != nil {
 			// 已注册的会话：老路径不变
+			if !a.canView(r, s) {
+				http.Error(w, "没有权限", http.StatusForbidden)
+				return
+			}
 			jpeg, err = s.preview()
 		} else {
 			// 还没起采集的 Space：直连活动 tab 截图
@@ -572,7 +567,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/sessions", handleSessions(reg, authn))
 	mux.HandleFunc("/events", handleEvents(reg, hub))
-	mux.HandleFunc("/preview/", handlePreview(reg, authn, hub))
+	mux.HandleFunc("/preview/", handlePreview(reg, authn))
 	mux.HandleFunc("/spaces", handleSpaces(reg))
 	mux.HandleFunc("/watch/", handleWatch(reg, authn, *socketPath))
 	mux.HandleFunc("/unwatch/", handleUnwatch(*socketPath))
