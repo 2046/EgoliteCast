@@ -10,6 +10,8 @@ public struct CaptureConfig {
     public var maxWidth = 1920
     public var maxHeight = 1200
     public var bitrate = 8_000_000
+    /// 档位名。只记在 stats 里给人看，不影响采集参数（采集参数由宿主按档位算好后填）。
+    public var profile = "sharp"
     public var socketPath: String?
     public var outPath: String?
     public var session = "s1"
@@ -248,6 +250,7 @@ public final class CaptureEngine {
             "encodeP95": snapshot.encodeP95,
             "uptime": snapshot.uptime,
             "chromePt": snapshot.chromePt,
+            "profile": config.profile,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload),
            let text = String(data: data, encoding: .utf8) {

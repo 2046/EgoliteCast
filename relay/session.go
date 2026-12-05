@@ -160,6 +160,10 @@ func (s *session) snapshot() map[string]any {
 	viewers := len(s.viewers)
 	s.mu.Unlock()
 
+	s.statsMu.Lock()
+	profile := s.stats.Profile
+	s.statsMu.Unlock()
+
 	last := s.lastAt.Load()
 	agoMs := int64(-1)
 	if last > 0 {
@@ -180,6 +184,7 @@ func (s *session) snapshot() map[string]any {
 		"width":          s.width.Load(),
 		"height":         s.height.Load(),
 		"lastFrameAgoMs": agoMs,
+		"profile":        profile,
 	}
 }
 
@@ -335,6 +340,7 @@ type captureStats struct {
 	FramesIn, FramesOut, Keyframes int
 	EncodeP50, EncodeP95           float64
 	Uptime                         int
+	Profile                        string
 	Updated                        time.Time
 }
 
@@ -352,6 +358,7 @@ func (s *session) applyStats(raw []byte) {
 		EncodeP50 float64 `json:"encodeP50"`
 		EncodeP95 float64 `json:"encodeP95"`
 		Uptime    int     `json:"uptime"`
+		Profile   string  `json:"profile"`
 	}
 	if json.Unmarshal(raw, &st) != nil {
 		return
@@ -365,7 +372,7 @@ func (s *session) applyStats(raw []byte) {
 		Width: st.Width, Height: st.Height,
 		FramesIn: st.FramesIn, FramesOut: st.FramesOut, Keyframes: st.Keyframes,
 		EncodeP50: st.EncodeP50, EncodeP95: st.EncodeP95,
-		Uptime: st.Uptime, Updated: time.Now(),
+		Uptime: st.Uptime, Profile: st.Profile, Updated: time.Now(),
 	}
 	s.statsMu.Unlock()
 	s.broadcastStats()
@@ -416,6 +423,7 @@ func (s *session) broadcastStats() {
 			"width": st.Width, "height": st.Height, "fps": fps,
 			"framesIn": st.FramesIn, "framesOut": st.FramesOut, "keyframes": st.Keyframes,
 			"encodeP50": st.EncodeP50, "encodeP95": st.EncodeP95,
+			"profile": st.Profile,
 		},
 		"input": map[string]any{
 			"viewportW": viewportW, "viewportH": viewportH, "dpr": dpr,

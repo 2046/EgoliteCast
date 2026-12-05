@@ -11,6 +11,8 @@ final class SessionRunner {
     private var engine: CaptureEngine?
     private var task: Task<Void, Never>?
     private var streamFailed = false
+    /// 当前档位。菜单里切了之后优先于 config.profile，下次重建采集时生效。
+    private var profileRaw: String?
 
     private(set) var status = "Waiting for target"
     private(set) var snapshot: CaptureSnapshot?
@@ -20,6 +22,17 @@ final class SessionRunner {
         self.config = config
         self.socketPath = socketPath
         self.defaultBundleID = defaultBundleID
+        self.profileRaw = config.profile
+    }
+
+    /// 当前生效的档位（sharp / smooth）。
+    var profile: CaptureProfile { CaptureProfile.parse(profileRaw) }
+
+    /// 切档位：只换采集参数，重启当前会话的采集让它生效。
+    func setProfile(_ p: CaptureProfile) {
+        guard p != profile else { return }
+        profileRaw = p.rawValue
+        restart()
     }
 
     func start() {
@@ -59,6 +72,13 @@ final class SessionRunner {
             cfg.account = config.account
             cfg.cdpURL = config.cdp.flatMap(URL.init(string:))
             cfg.contentOnly = cfg.cdpURL != nil
+            // 档位：sharp 的四个数字与 CaptureConfig 默认值完全一致，smooth 只降上限和码率。
+            let p = profile
+            cfg.maxWidth = p.maxWidth
+            cfg.maxHeight = p.maxHeight
+            cfg.fps = p.fps
+            cfg.bitrate = p.bitrate
+            cfg.profile = p.rawValue
 
             let engine = CaptureEngine(config: cfg)
             engine.onSnapshot = { [weak self] s in

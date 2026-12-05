@@ -314,6 +314,7 @@ async function renderPanel() {
   parts.push(row('Window', cap.app ? `${cap.app} — ${cap.title || '(untitled)'}` : '—'));
   parts.push(row('pid / window', cap.pid ? `${cap.pid} / ${cap.windowId}` : '—'));
   parts.push(row('Source', cap.width ? `${cap.width}×${cap.height} @ ${num(cap.fps, 1)}fps` : '—'));
+  parts.push(row('Quality', cap.profile ? cap.profile : '—'));
   parts.push(row('Encode', `p50 ${num(cap.encodeP50, 1)} · p95 ${num(cap.encodeP95, 1)} ms`));
   parts.push(row('Frames', cap.framesOut != null ? `${cap.framesOut} frames · ${cap.keyframes} keyframes` : '—'));
 

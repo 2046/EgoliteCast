@@ -2,7 +2,7 @@ import AppKit
 
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
-    private let config: AppConfig
+    private var config: AppConfig
     private let relay: RelaySupervisor
     private let runners: [SessionRunner]
     private let menu = NSMenu()
@@ -89,6 +89,20 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         copy.target = self
         copy.tag = index
         menu.addItem(copy)
+
+        // 档位子菜单：Quality ▸ Sharp / Smooth，当前档打勾
+        let quality = NSMenuItem(title: "Quality", action: nil, keyEquivalent: "")
+        let qualityMenu = NSMenu()
+        for profile in CaptureProfile.allCases {
+            let item = NSMenuItem(title: profile.title, action: #selector(setQuality(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.representedObject = profile.rawValue
+            item.state = runner.profile == profile ? .on : .off
+            qualityMenu.addItem(item)
+        }
+        quality.submenu = qualityMenu
+        menu.addItem(quality)
     }
 
     private func headerTitle() -> String {
@@ -116,6 +130,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func restartCapture() {
         runners.forEach { $0.restart() }
+    }
+
+    /// 切采集档位：重启该会话的采集，并把档位写回 config.json。
+    @objc private func setQuality(_ sender: NSMenuItem) {
+        guard sender.tag < runners.count,
+              let raw = sender.representedObject as? String else { return }
+        let target = CaptureProfile.parse(raw)
+        guard target != runners[sender.tag].profile else { return }
+        runners[sender.tag].setProfile(target)
+        if sender.tag < config.sessions.count {
+            config.sessions[sender.tag].profile = target.rawValue
+            saveConfig(config)
+        }
     }
 
     @objc private func openConfigDir() {

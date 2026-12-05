@@ -7,6 +7,34 @@ struct SessionConfig: Codable {
     var bundleID: String?
     /// 固定 pid（调试用）。正常留空，按 CDP 端口找。
     var pid: Int32?
+    /// 采集档位："sharp" / "smooth"。缺省（或旧配置文件没这个键）当 sharp。
+    var profile: String? = nil
+}
+
+/// 采集档位。
+///
+/// sharp 就是改动前 CaptureConfig 的默认数字，一个都没改；smooth 只降 maxWidth / maxHeight / bitrate，fps 两档都是 30。
+enum CaptureProfile: String, CaseIterable {
+    case sharp
+    case smooth
+
+    /// 读字符串，认不出来（含 nil）一律回 sharp。
+    static func parse(_ raw: String?) -> CaptureProfile {
+        guard let raw, let p = CaptureProfile(rawValue: raw.lowercased()) else { return .sharp }
+        return p
+    }
+
+    var title: String {
+        switch self {
+        case .sharp: return "Sharp"
+        case .smooth: return "Smooth"
+        }
+    }
+
+    var maxWidth: Int { self == .sharp ? 1920 : 1280 }
+    var maxHeight: Int { self == .sharp ? 1200 : 800 }
+    var fps: Int { 30 }
+    var bitrate: Int { self == .sharp ? 8_000_000 : 3_000_000 }
 }
 
 struct AppConfig: Codable {
@@ -68,6 +96,19 @@ func loadConfig() -> AppConfig {
     } catch {
         NSLog("EgoliteCast failed to read config: \(error)")
         return AppConfig()
+    }
+}
+
+/// 写回 ~/EgoliteCast/config.json（菜单里切档位用），顺手重写 relay 的会话文件。
+func saveConfig(_ config: AppConfig) {
+    do {
+        try Home.ensure()
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(config).write(to: Home.configFile)
+        writeRelaySessions(config)
+    } catch {
+        NSLog("EgoliteCast failed to save config: %@", "\(error)")
     }
 }
 
