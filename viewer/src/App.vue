@@ -6,7 +6,6 @@ import SpaceOverlay from './components/SpaceOverlay.vue';
 const spaces = ref([]);
 const starting = reactive({});     // spaceId -> true
 const errors = reactive({});       // spaceId -> message
-const live = reactive({});         // spaceId -> true（浮层打开后立刻显示 Live）
 const overlay = ref(null);         // { spaceId, title }
 /// 预览图 URL 的 5 秒时间桶。
 const bucket = ref(Math.floor(Date.now() / 5000));
@@ -41,7 +40,6 @@ async function openSpace(space) {
       spaceId: body.id,
       title: space.title || space.url || body.id,
     };
-    live[space.id] = true;
   } catch (err) {
     errors[space.id] = err.message;
   } finally {
@@ -88,21 +86,22 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page">
-    <div class="grid">
-      <SpaceCard
-        v-for="s in spaces"
-        :key="s.id"
-        :space="s"
-        :bucket="bucket"
-        :starting="!!starting[s.id]"
-        :error="errors[s.id] || ''"
-        :live="!!live[s.id]"
-        @open="openSpace"
-      />
-    </div>
+  <div class="window">
+    <div class="content">
+      <div class="grid">
+        <SpaceCard
+          v-for="s in spaces"
+          :key="s.id"
+          :space="s"
+          :bucket="bucket"
+          :starting="!!starting[s.id]"
+          :error="errors[s.id] || ''"
+          @open="openSpace"
+        />
+      </div>
 
-    <p class="empty" v-show="spaces.length === 0">{{ emptyText }}</p>
+      <p class="empty" v-show="spaces.length === 0">{{ emptyText }}</p>
+    </div>
   </div>
 
   <SpaceOverlay
