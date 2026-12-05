@@ -34,7 +34,7 @@ final class RelaySupervisor {
         stopping = false
 
         guard FileManager.default.isExecutableFile(atPath: binary.path) else {
-            NSLog("找不到 relay：\(binary.path)")
+            NSLog("relay binary not found: \(binary.path)")
             return
         }
 
@@ -55,7 +55,7 @@ final class RelaySupervisor {
             self.process = nil
             self.onStateChange?()
             if !self.stopping {
-                NSLog("relay 退出（status \(proc.terminationStatus)），2 秒后重启")
+                NSLog("relay exited (status \(proc.terminationStatus)); restarting in 2s")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                     self?.start()
                 }
@@ -67,7 +67,7 @@ final class RelaySupervisor {
             running = true
             onStateChange?()
         } catch {
-            NSLog("relay 启动失败: \(error)")
+            NSLog("relay failed to start: \(error)")
         }
     }
 

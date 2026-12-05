@@ -66,7 +66,7 @@ func loadConfig() -> AppConfig {
         writeRelaySessions(config)
         return config
     } catch {
-        NSLog("EgoliteCast 读取配置失败: \(error)")
+        NSLog("EgoliteCast failed to read config: \(error)")
         return AppConfig()
     }
 }

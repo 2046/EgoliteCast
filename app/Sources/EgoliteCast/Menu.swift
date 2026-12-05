@@ -25,6 +25,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         statusItem.menu = menu
     }
 
+    /// 点 Dock 图标时把状态栏菜单弹出来（没有其它窗口可显时用这个给反馈）。
+    func showFromStatusItem() {
+        statusItem.button?.performClick(nil)
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
@@ -33,7 +38,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(header)
 
         if !CGPreflightScreenCaptureAccess() {
-            let grant = NSMenuItem(title: "授予屏幕录制权限…", action: #selector(grantPermission), keyEquivalent: "")
+            let grant = NSMenuItem(title: "Grant Screen Recording Access…", action: #selector(grantPermission), keyEquivalent: "")
             grant.target = self
             menu.addItem(grant)
         }
@@ -54,17 +59,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let restart = NSMenuItem(title: "重新开始采集", action: #selector(restartCapture), keyEquivalent: "r")
+        let restart = NSMenuItem(title: "Restart Capture", action: #selector(restartCapture), keyEquivalent: "r")
         restart.target = self
         menu.addItem(restart)
 
-        let folder = NSMenuItem(title: "打开配置目录", action: #selector(openConfigDir), keyEquivalent: "")
+        let folder = NSMenuItem(title: "Open Config Folder", action: #selector(openConfigDir), keyEquivalent: "")
         folder.target = self
         menu.addItem(folder)
 
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(title: "退出 EgoliteCast", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit EgoliteCast", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
     }
@@ -75,12 +80,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         status.isEnabled = false
         menu.addItem(status)
 
-        let open = NSMenuItem(title: "打开查看页", action: #selector(openViewer(_:)), keyEquivalent: "")
+        let open = NSMenuItem(title: "Open Viewer", action: #selector(openViewer(_:)), keyEquivalent: "")
         open.target = self
         open.tag = index
         menu.addItem(open)
 
-        let copy = NSMenuItem(title: "复制查看链接", action: #selector(copyLink(_:)), keyEquivalent: "")
+        let copy = NSMenuItem(title: "Copy Viewer Link", action: #selector(copyLink(_:)), keyEquivalent: "")
         copy.target = self
         copy.tag = index
         menu.addItem(copy)
@@ -88,8 +93,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func headerTitle() -> String {
         let live = runners.contains { $0.status.hasPrefix("采集中") }
-        let relayText = relay.running ? "relay 运行中" : "relay 未运行"
-        return "EgoliteCast — \(live ? "采集中" : "空闲") · \(relayText)"
+        let relayText = relay.running ? "relay running" : "relay stopped"
+        return "EgoliteCast — \(live ? "Live" : "Idle") · \(relayText)"
     }
 
     private func viewerURL(for index: Int) -> URL {

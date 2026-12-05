@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CoreGraphics
 import CastKit
 
 /// 一路会话：找到目标窗口 → 起采集 → 断了就重来。
@@ -11,7 +12,7 @@ final class SessionRunner {
     private var task: Task<Void, Never>?
     private var streamFailed = false
 
-    private(set) var status = "等待 Ego"
+    private(set) var status = "Waiting for target"
     private(set) var snapshot: CaptureSnapshot?
     var onUpdate: (() -> Void)?
 
@@ -52,6 +53,7 @@ final class SessionRunner {
             let (query, pid) = target()
             var cfg = CaptureConfig()
             cfg.query = query
+            cfg.query.requireOnScreen = true
             cfg.socketPath = socketPath
             cfg.session = config.id
             cfg.account = config.account
@@ -62,25 +64,32 @@ final class SessionRunner {
             engine.onSnapshot = { [weak self] s in
                 guard let self else { return }
                 self.snapshot = s
-                self.setStatus("采集中 · \(s.app) \(s.width)×\(s.height)")
+                self.setStatus("Live · \(s.app) \(s.width)×\(s.height)")
             }
             engine.onStreamStop = { [weak self] msg in
                 self?.streamFailed = true
-                self?.setStatus("采集中断：\(msg)")
+                self?.setStatus("Capture stopped: \(msg)")
             }
 
             do {
                 try await engine.start()
                 self.engine = engine
-                setStatus("采集中")
+                setStatus("Live")
                 while !Task.isCancelled && !streamFailed && isAlive(pid) {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    // 窗口最小化或切走后 ScreenCaptureKit 不再出帧，主动重启等待。
+                    let win = engine.snapshot.windowID
+                    if win > 0 && !isOnScreen(win) {
+                        setStatus("Window is off-screen, waiting")
+                        break
+                    }
                 }
                 await engine.stop()
                 self.engine = nil
             } catch {
                 self.engine = nil
-                setStatus("等待目标窗口（\(short(error))）")
+                NSLog("[%@] capture failed to start: %@", config.id, "\(error)")
+                setStatus("Waiting for window (\(short(error)))")
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
@@ -116,6 +125,14 @@ final class SessionRunner {
             if let pid = Int32(line.trimmingCharacters(in: .whitespaces)) { return pid }
         }
         return nil
+    }
+
+    private func isOnScreen(_ windowID: Int) -> Bool {
+        let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else {
+            return true
+        }
+        return list.contains { ($0[kCGWindowNumber as String] as? Int) == windowID }
     }
 
     private func isAlive(_ pid: Int32?) -> Bool {
