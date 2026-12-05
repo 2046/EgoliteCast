@@ -382,6 +382,17 @@ func serveCapture(path string, reg *registry) error {
 	}
 }
 
+// 父进程没了就退出。launchd 重启 App 时，旧 relay 会变成孤儿并占着端口。
+func watchParent() {
+	parent := os.Getppid()
+	for range time.Tick(2 * time.Second) {
+		if os.Getppid() != parent {
+			log.Printf("父进程已退出，relay 退出")
+			os.Exit(0)
+		}
+	}
+}
+
 func main() {
 	socketPath := flag.String("socket", "/tmp/egolite-capture.sock", "采集进程连接的 Unix socket")
 	listen := flag.String("listen", "127.0.0.1:8787", "HTTP 监听地址")
@@ -391,6 +402,9 @@ func main() {
 	sessionID := flag.String("session", "s1", "单会话模式下的会话 id")
 	cdpURL := flag.String("cdp", "", "单会话模式下的 CDP 地址")
 	flag.Parse()
+
+	// App 重启或被 kill 后，别把 relay 留成占着端口的孤儿。
+	go watchParent()
 
 	reg := newRegistry()
 	authn := newAuth(*authnMode)
