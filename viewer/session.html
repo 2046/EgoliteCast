@@ -138,6 +138,11 @@ const lastCommit = { text: '', at: 0 };
 let lastMove = 0;
 let hostStats = null;
 let panelOpen = false;
+/// 远端页面的选区文字缓存。execCommand('copy') 必须在按键手势里同步调用，
+/// 所以按 ⌘C 时复制的是这份缓存，而不是等 relay 回传。
+let lastSelection = '';
+/// ⌘C 走了「先请求再复制」的兜底路径时置 true，回传到达后要真正写剪贴板。
+let awaitingCopy = false;
 
 function show(text) {
   statusEl.textContent = text;
@@ -176,6 +181,12 @@ video.addEventListener('pointerdown', (e) => {
   if (!p) return;
   const button = e.button === 1 ? 'middle' : 'left';
   send({ type: 'pointer.click', x: p.x, y: p.y, button, count: 1 });
+});
+
+// 指针抬起：远端的选区刚刚定下来（拖选结束，或点击改了插入点），刷新一次缓存。
+video.addEventListener('pointerup', () => {
+  if (!dc || dc.readyState !== 'open') return;
+  send({ type: 'clipboard.copy' });
 });
 
 // 右键：开本地面板菜单，不转发给远端页面。
@@ -221,10 +232,19 @@ ime.addEventListener('keydown', (e) => {
     if (k === 'a') {
       e.preventDefault();  // 别让观众页自己全选
       send({ type: 'key', key: 'a', action: 'press', modifiers: modBits(e) });
+      // 全选生效后把缓存刷一遍，接着按 ⌘C 才能同步复制。
+      setTimeout(() => send({ type: 'clipboard.copy' }), 150);
       return;
     }
     if (k === 'c') {
-      e.preventDefault();  // 远端选区在 host 那边，交给 relay 取回文字
+      e.preventDefault();
+      // 缓存里已经有远端选区 → 同步复制，不弹任何东西。
+      if (copyTextSync(lastSelection)) {
+        flash('Copied to clipboard');
+        return;
+      }
+      // 缓存是空的（或同步复制失败）→ 请 relay 取一次，回传后再试。
+      awaitingCopy = true;
       send({ type: 'clipboard.copy' });
       return;
     }
@@ -281,21 +301,52 @@ function flash(text) {
   flashTimer = setTimeout(() => show(statusEl.textContent === text ? prev : statusEl.textContent), 1500);
 }
 
-// relay 取回远端选区后：写进本机剪贴板；写失败（Safari 手势过期 / 权限）就弹浮层手动复制。
+// 同步复制：观众页多半是普通 HTTP（非安全上下文），这种情况下浏览器根本不给
+// navigator.clipboard，而且 execCommand('copy') 必须在按键手势里同步调用，
+// 所以用临时 textarea + execCommand。返回 true 表示已经复制成功。
+function copyTextSync(text) {
+  if (!text) return false;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (err) {
+    ok = false;
+  }
+  ta.remove();
+  ime.focus({ preventScroll: true });
+  return ok;
+}
+
+// 兜底路径：relay 回传的选区。安全上下文里可以直接 writeText；
+// 否则（或写入失败）弹浮层让人手动复制，别静默失败。
 async function applyClipboard(text) {
   if (!text) {
     flash('Nothing selected on host');
     return;
   }
-  try {
-    await navigator.clipboard.writeText(text);
-    flash('Copied to clipboard');
-  } catch (err) {
-    clipText.value = text;
-    clip.hidden = false;
-    clipText.focus();
-    clipText.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      flash('Copied to clipboard');
+      return;
+    } catch (err) {
+      // 落到浮层
+    }
   }
+  clipText.value = text;
+  clip.hidden = false;
+  clipText.focus();
+  clipText.select();
 }
 
 function closeClip() {
@@ -485,7 +536,12 @@ async function start() {
       if (msg.type === 'stats') {
         hostStats = msg;
       } else if (msg.type === 'clipboard.text') {
-        applyClipboard(msg.text || '');
+        // 空字符串也要存：那是「远端现在没有选区」，用来清掉旧内容。
+        lastSelection = msg.text || '';
+        if (awaitingCopy) {
+          awaitingCopy = false;
+          applyClipboard(lastSelection);
+        }
       }
     } catch {}
   };
