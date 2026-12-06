@@ -11,6 +11,41 @@ struct SessionConfig: Codable {
     var profile: String? = nil
 }
 
+/// WebRTC ICE 服务器（STUN/TURN）。`urls` 允许写一个字符串或字符串数组。
+struct ICEServer: Codable {
+    var urls: [String]
+    var username: String?
+    var credential: String?
+
+    enum CodingKeys: String, CodingKey { case urls, username, credential }
+
+    init(urls: [String], username: String? = nil, credential: String? = nil) {
+        self.urls = urls
+        self.username = username
+        self.credential = credential
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let one = try? c.decode(String.self, forKey: .urls) {
+            urls = [one]
+        } else {
+            urls = try c.decode([String].self, forKey: .urls)
+        }
+        username = try c.decodeIfPresent(String.self, forKey: .username)
+        credential = try c.decodeIfPresent(String.self, forKey: .credential)
+    }
+
+    /// 默认只放 STUN：跨网络打洞用，不转发流量。国内几条是社区维护的，不可用就删掉。
+    static let defaults: [ICEServer] = [
+        ICEServer(urls: ["stun:stun.cloudflare.com:3478"]),
+        ICEServer(urls: ["stun:stun.l.google.com:19302"]),
+        ICEServer(urls: ["stun:stun.miwifi.com:3478"]),
+        ICEServer(urls: ["stun:stun.chat.bilibili.com:3478"]),
+        ICEServer(urls: ["stun:stun.hitv.com:3478"]),
+    ]
+}
+
 /// 采集档位。
 ///
 /// sharp 就是改动前 CaptureConfig 的默认数字，一个都没改；smooth 只降 maxWidth / maxHeight / bitrate，fps 两档都是 30。
@@ -43,13 +78,15 @@ struct AppConfig: Codable {
     var listen = "127.0.0.1:8787"
     var authn = "none"
     var defaultBundleID = "com.citrolabs.ego.lite"
+    /// WebRTC 打洞用的 STUN/TURN。缺省（旧配置没这个键）用内置的 STUN 列表。
+    var iceServers: [ICEServer] = ICEServer.defaults
     var sessions: [SessionConfig] = [
         SessionConfig(id: "me", account: "me", cdp: "http://127.0.0.1:9333",
                       bundleID: nil, pid: nil),
     ]
 
     enum CodingKeys: String, CodingKey {
-        case listen, authn, defaultBundleID, sessions
+        case listen, authn, defaultBundleID, iceServers, sessions
     }
 
     init() {}
@@ -59,6 +96,7 @@ struct AppConfig: Codable {
         listen = try c.decodeIfPresent(String.self, forKey: .listen) ?? listen
         authn = try c.decodeIfPresent(String.self, forKey: .authn) ?? authn
         defaultBundleID = try c.decodeIfPresent(String.self, forKey: .defaultBundleID) ?? defaultBundleID
+        iceServers = try c.decodeIfPresent([ICEServer].self, forKey: .iceServers) ?? iceServers
         sessions = try c.decodeIfPresent([SessionConfig].self, forKey: .sessions) ?? sessions
     }
 }
@@ -73,6 +111,7 @@ enum Home {
 
     static var configFile: URL { dir.appendingPathComponent("config.json") }
     static var relaySessions: URL { dir.appendingPathComponent("relay-sessions.json") }
+    static var iceFile: URL { dir.appendingPathComponent("ice.json") }
     static var socket: URL { dir.appendingPathComponent("capture.sock") }
     static var logFile: URL { dir.appendingPathComponent("egolitecast.log") }
 
@@ -85,15 +124,19 @@ func loadConfig() -> AppConfig {
     do {
         try Home.ensure()
         if !FileManager.default.fileExists(atPath: Home.configFile.path) {
-            let enc = JSONEncoder()
-            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try enc.encode(AppConfig()).write(to: Home.configFile)
-            writeRelaySessions(AppConfig())
-            return AppConfig()
+            let config = AppConfig()
+            saveConfig(config)
+            return config
         }
         let data = try Data(contentsOf: Home.configFile)
         let config = try JSONDecoder().decode(AppConfig.self, from: data)
-        writeRelaySessions(config)
+        // 旧配置文件没有 iceServers：写回去，让默认列表看得见、能改。
+        if !String(decoding: data, as: UTF8.self).contains("\"iceServers\"") {
+            saveConfig(config)
+        } else {
+            writeRelaySessions(config)
+            writeIceServers(config)
+        }
         return config
     } catch {
         NSLog("EgoliteCast failed to read config: \(error)")
@@ -109,8 +152,18 @@ func saveConfig(_ config: AppConfig) {
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(config).write(to: Home.configFile)
         writeRelaySessions(config)
+        writeIceServers(config)
     } catch {
         NSLog("EgoliteCast failed to save config: %@", "\(error)")
+    }
+}
+
+/// relay 和观众端都读这一份 ICE 列表（STUN/TURN），避免两处维护。
+func writeIceServers(_ config: AppConfig) {
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+    if let data = try? enc.encode(config.iceServers) {
+        try? data.write(to: Home.iceFile)
     }
 }
 

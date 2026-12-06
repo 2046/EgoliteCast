@@ -151,6 +151,67 @@ func watchConfig(path string, reg *registry, a *auth) {
 	}
 }
 
+// --- ICE（STUN/TURN）---
+
+// iceServers 由 -ice 指定的 JSON 数组加载；/offer 建 PeerConnection 和观众端拉 /ice 都用这一份。
+var iceServers []webrtc.ICEServer
+
+type iceServerJSON struct {
+	URLs       json.RawMessage `json:"urls"`
+	Username   string          `json:"username"`
+	Credential any             `json:"credential"`
+}
+
+// urls 允许写一个字符串或字符串数组，两种都认。
+func loadICEServers(path string) []webrtc.ICEServer {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		log.Printf("读取 ICE 配置失败: %v", err)
+		return nil
+	}
+	var rows []iceServerJSON
+	if err := json.Unmarshal(data, &rows); err != nil {
+		log.Printf("ICE 配置解析失败: %v", err)
+		return nil
+	}
+	out := make([]webrtc.ICEServer, 0, len(rows))
+	for _, r := range rows {
+		var urls []string
+		if err := json.Unmarshal(r.URLs, &urls); err != nil {
+			var one string
+			if err := json.Unmarshal(r.URLs, &one); err != nil || one == "" {
+				continue
+			}
+			urls = []string{one}
+		}
+		if len(urls) == 0 {
+			continue
+		}
+		s := webrtc.ICEServer{URLs: urls, Username: r.Username}
+		if c, ok := r.Credential.(string); ok && c != "" {
+			s.Credential = c
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// handleICE 把同一份列表给观众端：浏览器打洞也要用这些 STUN/TURN。
+func handleICE(path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := os.ReadFile(path)
+		if err != nil || strings.TrimSpace(string(data)) == "" {
+			data = []byte("[]")
+		}
+		w.Header().Set("content-type", "application/json")
+		w.Header().Set("cache-control", "no-store")
+		w.Write(data)
+	}
+}
+
 // --- HTTP ---
 
 func handleSessions(reg *registry, a *auth) http.HandlerFunc {
@@ -343,7 +404,7 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 			return
 		}
 
-		pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+		pc, err := webrtc.NewPeerConnection(webrtc.Configuration{ICEServers: iceServers})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -628,6 +689,7 @@ func main() {
 	sessionID := flag.String("session", "s1", "单会话模式下的会话 id")
 	cdpURL := flag.String("cdp", "", "单会话模式下的 CDP 地址")
 	cdpBase := flag.String("cdp-base", "", "ego lite 的 CDP 地址，用于枚举 Space（/spaces）")
+	icePath := flag.String("ice", "", "ICE 服务器列表（JSON 数组，STUN/TURN）")
 	flag.Parse()
 
 	// App 重启或被 kill 后，别把 relay 留成占着端口的孤儿。
@@ -644,6 +706,11 @@ func main() {
 	reg := newRegistry()
 	authn := newAuth(*authnMode)
 	log.Printf("身份模式：%s", authn.mode)
+
+	iceServers = loadICEServers(*icePath)
+	if *icePath != "" {
+		log.Printf("ICE 服务器 %d 个（%s）", len(iceServers), filepath.Clean(*icePath))
+	}
 
 	// 首页缩略图：每 3 秒截一次，只有内容变了才通过 SSE 推。
 	hub := newPreviewHub()
@@ -674,6 +741,7 @@ func main() {
 	mux.HandleFunc("/unwatch/", handleUnwatch(*socketPath))
 	mux.HandleFunc("/health", handleHealth(reg))
 	mux.HandleFunc("/log", handleLog())
+	mux.HandleFunc("/ice", handleICE(*icePath))
 	mux.HandleFunc("/offer", handleOffer(reg, authn))
 	// Vite 打包出来的静态资源（js/css/字体）：只服务 dist 根下的文件。
 	// http.Dir 会做路径清洗，/assets/../../etc/passwd 这类会落到 404，不会穿越出 webDir。

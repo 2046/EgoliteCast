@@ -55,6 +55,7 @@ final class RelaySupervisor {
             "-sessions", Home.relaySessions.path,
             "-socket", Home.socket.path,
             "-cdp-base", cdpBase,
+            "-ice", Home.iceFile.path,
         ]
         p.standardOutput = logHandle()
         p.standardError = logHandle()

@@ -37,6 +37,18 @@ function copyTextSync(text, focusEl) {
   return ok;
 }
 
+// ICE 服务器（STUN/TURN）来自 relay 的 /ice，源头是 ~/EgoliteCast/config.json。
+// 只拉一次；拿不到就退回只有 host candidate，同局域网直连不受影响。
+let iceServersPromise = null;
+function loadIceServers() {
+  if (!iceServersPromise) {
+    iceServersPromise = fetch('/ice')
+      .then((r) => (r.ok ? r.json() : []))
+      .catch(() => []);
+  }
+  return iceServersPromise;
+}
+
 export function createSessionClient({
   id,
   video,
@@ -344,7 +356,8 @@ export function createSessionClient({
       return null;
     }
 
-    const conn = new RTCPeerConnection({ iceServers: [] });
+    const iceServers = await loadIceServers();
+    const conn = new RTCPeerConnection({ iceServers });
     pc = conn;
     conn.addTransceiver('video', { direction: 'recvonly' });
 
