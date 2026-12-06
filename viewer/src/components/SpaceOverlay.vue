@@ -23,7 +23,10 @@ const DEFAULT_ASPECT = 1168 / 768;
 
 function fitPanel() {
   const panel = panelEl.value;
-  if (!panel) return;
+  if (!panel) {
+    return;
+  }
+
   const v = videoEl.value;
   const aspect = v && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : DEFAULT_ASPECT;
   const maxW = Math.min(window.innerWidth * 0.92, 1366);
@@ -32,10 +35,12 @@ function fitPanel() {
   const chromeH = Math.max(0, panel.offsetHeight - (bodyEl.value?.offsetHeight || 0));
   let bodyH = Math.max(120, maxH - chromeH);
   let bodyW = bodyH * aspect;
+
   if (bodyW > maxW) {
     bodyW = maxW;
     bodyH = bodyW / aspect;
   }
+
   panel.style.width = `${Math.round(bodyW)}px`;
   panel.style.height = `${Math.round(bodyH + chromeH)}px`;
 }

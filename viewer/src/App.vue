@@ -76,6 +76,7 @@ function showOverlay(next) {
     overlay.value = next;
     return;
   }
+
   // 旧快照：缩略图叫 space-media（面板这时还没挂载）。新快照里同名的是面板（CSS 里写死），
   // 所以新快照前要把缩略图的名字摘掉，否则同一帧里两处重名。
   thumb.style.viewTransitionName = VT_NAME;
@@ -88,7 +89,10 @@ function showOverlay(next) {
 
 function closeOverlay() {
   const cur = overlay.value;
-  if (!cur) return;
+  if (!cur) {
+    return;
+  }
+
   const thumb = thumbOf(cur.spaceId);
   const hide = () => {
     overlay.value = null;
@@ -96,10 +100,12 @@ function closeOverlay() {
     for (const id of Object.keys(starting)) starting[id] = false;
     fetch('/unwatch/' + encodeURIComponent(cur.spaceId), { method: 'POST', keepalive: true }).catch(() => {});
   };
+
   if (typeof document.startViewTransition !== 'function' || !thumb) {
     hide();
     return;
   }
+
   // 旧快照：面板叫 space-media（缩略图这时没名字）。新快照前给缩略图补上名字，过渡结束再摘。
   const vt = document.startViewTransition(async () => {
     hide();

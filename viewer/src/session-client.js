@@ -37,15 +37,17 @@ function copyTextSync(text, focusEl) {
   return ok;
 }
 
-// ICE 服务器（STUN/TURN）来自 relay 的 /ice，源头是 ~/EgoliteCast/config.json。
-// 只拉一次；拿不到就退回只有 host candidate，同局域网直连不受影响。
+/** ICE 服务器由 relay 的 /ice 提供，只拉一次；拿不到就只用 host candidate */
 let iceServersPromise = null;
+
+/** @returns {Promise<Array<object>>} 浏览器可用的 ICE 列表 */
 function loadIceServers() {
   if (!iceServersPromise) {
     iceServersPromise = fetch('/ice')
       .then((r) => (r.ok ? r.json() : []))
       .catch(() => []);
   }
+
   return iceServersPromise;
 }
 
@@ -59,19 +61,19 @@ export function createSessionClient({
   panelsSelector = '#panel, #menu, #clip',
   skipKeys = new Set(),
 }) {
+  let seq = 0;
   let pc = null;
   let dc = null;
-  let seq = 0;
-  let composing = false;
-  /// compositionend 刚提交的那段文字，用来挡住浏览器随后可能补发的重复 input。
-  const lastCommit = { text: '', at: 0 };
   let lastMove = 0;
+  let closed = false;
   let hostStats = null;
+  let composing = false;
   /// 远端页面的选区文字缓存：⌘C 复制的是这份缓存（手势内没法等回传）。
   let lastSelection = '';
   /// ⌘C 走了「先请求再复制」的兜底路径时置 true，回传到达后交给页面处理。
   let awaitingCopy = false;
-  let closed = false;
+  /// compositionend 刚提交的那段文字，用来挡住浏览器随后可能补发的重复 input。
+  const lastCommit = { text: '', at: 0 };
 
   // --- 诊断日志 ---
   // 观众端在别的机器上，console 看不到；关键事件 POST 回 relay，写进同一份日志。
@@ -130,15 +132,15 @@ export function createSessionClient({
 
   // 视频是 object-fit: contain，要把指针位置换算到视频内容区内。
   function normPoint(clientX, clientY) {
-    const r = video.getBoundingClientRect();
     const vw = video.videoWidth || 1;
     const vh = video.videoHeight || 1;
+    const r = video.getBoundingClientRect();
     const scale = Math.min(r.width / vw, r.height / vh);
     const cw = vw * scale;
     const ch = vh * scale;
     const ox = r.left + (r.width - cw) / 2;
-    const oy = r.top + (r.height - ch) / 2;
     const x = (clientX - ox) / cw;
+    const oy = r.top + (r.height - ch) / 2;
     const y = (clientY - oy) / ch;
     if (x < 0 || x > 1 || y < 0 || y > 1) return null;
     return { x, y };
@@ -146,9 +148,9 @@ export function createSessionClient({
 
   /// 在视频外就 clamp 到最近的边：鼠标落在 letterbox 黑边上滚轮也能带动远端页面。
   function normPointClamped(clientX, clientY) {
-    const r = video.getBoundingClientRect();
     const vw = video.videoWidth || 1;
     const vh = video.videoHeight || 1;
+    const r = video.getBoundingClientRect();
     const scale = Math.min(r.width / vw, r.height / vh);
     const cw = vw * scale;
     const ch = vh * scale;
@@ -188,16 +190,16 @@ export function createSessionClient({
     send({ type: 'pointer.move', x: p.x, y: p.y });
   }
 
+  let wheelSumX = 0;
+  let wheelSumY = 0;
+  let wheelTimer = 0;
+  // 诊断：每 500ms 汇总一次滚轮事件数、累计增量、发送缓冲，看看是不是在客户端排队。
+  let wheelCount = 0;
+  let wheelLogTimer = 0;
   // 滚轮挂在 document 上（不只是 <video>）：黑边也能滚。面板自己需要滚动时放行。
   // trackpad 的 wheel 事件有 60–120Hz，逐个发会让 data channel 和 CDP 排队；
   // 这里按 ~33ms（约视频帧率）合并成一条，累加增量。
   let wheelPending = null;
-  let wheelTimer = 0;
-  // 诊断：每 500ms 汇总一次滚轮事件数、累计增量、发送缓冲，看看是不是在客户端排队。
-  let wheelCount = 0;
-  let wheelSumX = 0;
-  let wheelSumY = 0;
-  let wheelLogTimer = 0;
   function flushWheelLog() {
     wheelLogTimer = 0;
     if (!wheelCount) return;
@@ -317,8 +319,8 @@ export function createSessionClient({
 
   // --- 连接 ---
 
-  let retryTimer = 0;
   let discTimer = 0;
+  let retryTimer = 0;
 
   /// 断线重连：旧 PeerConnection 已经 failed，不会自己恢复，只能整条重建。
   function scheduleReconnect() {
@@ -455,10 +457,10 @@ export function createSessionClient({
       });
       if (!inb && !pair) return;
       const now = Date.now();
-      const bytes = inb && inb.bytesReceived ? inb.bytesReceived : 0;
       const dt = lastRtc.at ? (now - lastRtc.at) / 1000 : 0;
-      const kbps = dt > 0 && bytes >= lastRtc.bytes ? Math.round((bytes - lastRtc.bytes) * 8 / dt / 1000) : -1;
       const lost = inb && inb.packetsLost ? inb.packetsLost : 0;
+      const bytes = inb && inb.bytesReceived ? inb.bytesReceived : 0;
+      const kbps = dt > 0 && bytes >= lastRtc.bytes ? Math.round((bytes - lastRtc.bytes) * 8 / dt / 1000) : -1;
       emitLog('rtc kbps=' + kbps
         + ' lost=' + lost + '/' + (lost - lastRtc.lost)
         + ' frames=' + (inb && inb.framesDecoded != null ? inb.framesDecoded : '-')
