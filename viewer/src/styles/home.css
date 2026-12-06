@@ -56,11 +56,8 @@
   .card {
     display: block; width: 100%; min-width: 0; padding: 0; text-align: left;
     background: none; border: 0; font: inherit; color: inherit; cursor: pointer;
-    transition: transform 180ms ease, opacity 180ms ease;
-    will-change: transform;
     border-radius: 10px;
   }
-  .card:hover { transform: translateY(-2px); }
   .card.zooming { transform: scale(1.02); }
   .card[disabled] { cursor: default; opacity: .7; }
   .card:focus-visible { outline: 2px solid #3b82f6; outline-offset: 4px; }

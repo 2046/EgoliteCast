@@ -214,10 +214,11 @@ final class WatchListener {
     }
 
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        // 0.2 秒一次：点卡片到出画面，这一环原来要等最多 1.2 秒。
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             self?.poll()
         }
-        timer?.tolerance = 0.2
+        timer?.tolerance = 0.05
         poll()
     }
 
@@ -261,10 +262,10 @@ final class UnwatchListener {
     }
 
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             self?.poll()
         }
-        timer?.tolerance = 0.2
+        timer?.tolerance = 0.05
         poll()
     }
 

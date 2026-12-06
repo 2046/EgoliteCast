@@ -171,12 +171,14 @@ export function createSessionClient({
     lastMove = now;
     const p = normPoint(e.clientX, e.clientY);
     if (!p) return;
+    const buffered = dc && typeof dc.bufferedAmount === 'number' ? dc.bufferedAmount : 0;
+    if (buffered > 8192) return;
     send({ type: 'pointer.move', x: p.x, y: p.y });
   }
 
   // 滚轮挂在 document 上（不只是 <video>）：黑边也能滚。面板自己需要滚动时放行。
   // trackpad 的 wheel 事件有 60–120Hz，逐个发会让 data channel 和 CDP 排队；
-  // 这里按 ~16ms 合并成一条，累加增量。
+  // 这里按 ~33ms（约视频帧率）合并成一条，累加增量。
   let wheelPending = null;
   let wheelTimer = 0;
   // 诊断：每 500ms 汇总一次滚轮事件数、累计增量、发送缓冲，看看是不是在客户端排队。
@@ -197,8 +199,15 @@ export function createSessionClient({
   function flushWheel() {
     wheelTimer = 0;
     const w = wheelPending;
+    if (!w) return;
+    // 发送缓冲积压时先不发：继续攒增量，等缓冲排空再一次性补上。
+    const buffered = dc && typeof dc.bufferedAmount === 'number' ? dc.bufferedAmount : 0;
+    if (buffered > 8192) {
+      wheelTimer = setTimeout(flushWheel, 33);
+      return;
+    }
     wheelPending = null;
-    if (w) send({ type: 'pointer.wheel', x: w.x, y: w.y, dx: w.dx, dy: w.dy });
+    send({ type: 'pointer.wheel', x: w.x, y: w.y, dx: w.dx, dy: w.dy });
   }
   function onWheel(e) {
     if (panelsSelector && e.target instanceof Element && e.target.closest(panelsSelector)) return;
@@ -216,7 +225,7 @@ export function createSessionClient({
     } else {
       wheelPending = { x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY };
     }
-    if (!wheelTimer) wheelTimer = setTimeout(flushWheel, 16);
+    if (!wheelTimer) wheelTimer = setTimeout(flushWheel, 33);
   }
 
   // --- 键盘 / IME / 粘贴 ---

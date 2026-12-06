@@ -43,6 +43,8 @@ type viewer struct {
 	track   *webrtc.TrackLocalStaticSample
 	dc      *webrtc.DataChannel
 	needKey atomic.Bool
+	// 首帧是否已经发出去：用来量「点卡片 → 出画面」的耗时。
+	firstFrame atomic.Bool
 }
 
 type registry struct {
@@ -143,7 +145,8 @@ func watchConfig(path string, reg *registry, a *auth) {
 				log.Printf("已加载会话配置 %s", filepath.Clean(path))
 			}
 		}
-		time.Sleep(1 * time.Second)
+		// 250ms 一次：采集端注册新会话后，观众点开浮层不用再多等这一秒。
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -360,7 +363,9 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 		s.requestKeyframe()
 		s.mu.Lock()
 		s.viewers[v] = struct{}{}
+		n := len(s.viewers)
 		s.mu.Unlock()
+		log.Printf("[%s] 观众 +1（共 %d）", s.id, n)
 
 		// 采集可能已经被停掉（关过页面、刷新超过宽限期）：有观众就把它重新拉起来。
 		if !s.capture.Load() && strings.HasPrefix(s.id, "space") {

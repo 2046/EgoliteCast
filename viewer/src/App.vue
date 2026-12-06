@@ -9,6 +9,8 @@ const errors = reactive({});       // spaceId -> message
 const overlay = ref(null);         // { spaceId, title }
 const ready = ref(false);          // 收到过一条 SSE 消息
 const emptyText = ref('');
+// 调试：?skeleton=1 让骨架常驻，方便看样式。
+const forceSkeleton = new URLSearchParams(location.search).has('skeleton');
 
 let events = null;
 
@@ -23,12 +25,12 @@ function connectEvents() {
     if (msg.type === 'hello' || msg.type === 'spaces') {
       spaces.value = msg.spaces || [];
       emptyText.value = READY_TEXT;
-      ready.value = true;
+      if (!forceSkeleton) ready.value = true;
     }
   };
   events.onerror = () => {
     // EventSource 会自己重连；只有还没拿到数据时才提示
-    if (spaces.value.length === 0) {
+    if (spaces.value.length === 0 && !forceSkeleton) {
       emptyText.value = 'Cannot reach relay';
       ready.value = true;
     }

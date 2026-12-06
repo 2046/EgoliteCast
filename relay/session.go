@@ -232,6 +232,8 @@ func (s *session) broadcast(hdr frameHeader, payload []byte) {
 		}
 		if err != nil {
 			log.Printf("[%s] 写观众端失败: %v", s.id, err)
+		} else if !v.firstFrame.Swap(true) {
+			log.Printf("[%s] 观众端首帧已发送", s.id)
 		}
 	}
 }
