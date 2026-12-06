@@ -11,3 +11,4 @@ relay/egolite-relay
 *.xcuserstate
 *.xcworkspace/xcuserdata/
 DerivedData/
+relay/relay
