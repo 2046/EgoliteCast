@@ -59,19 +59,30 @@ type session struct {
 	cropTop atomic.Int32
 	metrics atomic.Pointer[pageMetrics]
 
+	// 滚轮泵：data channel 的回调是串行的，每次滚轮都同步等 CDP 往返会把后面的输入堵住。
+	// 这里只把增量累加起来再踢一下泵，泵保证同一时刻只有一个 CDP 调用在途。
+	wheelMu   sync.Mutex
+	wheelDX   float64
+	wheelDY   float64
+	wheelX    float64
+	wheelY    float64
+	wheelHas  bool
+	wheelKick chan struct{}
+
 	mu      sync.Mutex
 	viewers map[*viewer]struct{}
 }
 
 func newSession(id, account, cdpURL string) *session {
 	return &session{
-		id:      id,
-		account: account,
-		owner:   account,
-		cdpURL:  cdpURL,
-		started: time.Now(),
-		devices: map[string]time.Time{},
-		viewers: map[*viewer]struct{}{},
+		id:        id,
+		account:   account,
+		owner:     account,
+		cdpURL:    cdpURL,
+		started:   time.Now(),
+		devices:   map[string]time.Time{},
+		viewers:   map[*viewer]struct{}{},
+		wheelKick: make(chan struct{}, 1),
 	}
 }
 
@@ -83,6 +94,7 @@ func (s *session) startCDP() {
 		go s.ensureCDP()
 		go s.refreshMetrics()
 		go s.refreshTitle()
+		go s.wheelPump()
 	})
 }
 
@@ -307,6 +319,55 @@ type inputEvent struct {
 	Commit    *bool  `json:"commit"`
 }
 
+// queueWheel 只记录增量并踢一下泵，不在 data channel 回调里等 CDP 往返。
+func (s *session) queueWheel(ev inputEvent) {
+	s.wheelMu.Lock()
+	if s.wheelHas {
+		s.wheelDX += ev.DX
+		s.wheelDY += ev.DY
+	} else {
+		s.wheelDX, s.wheelDY = ev.DX, ev.DY
+	}
+	s.wheelX, s.wheelY = ev.X, ev.Y
+	s.wheelHas = true
+	s.wheelMu.Unlock()
+	select {
+	case s.wheelKick <- struct{}{}:
+	default:
+	}
+}
+
+// wheelPump 消费累积的滚轮增量：同一时刻只有一个 CDP 调用在途，
+// 期间到达的事件会合并进下一次派发，不会在输入通道里排队。
+func (s *session) wheelPump() {
+	for range s.wheelKick {
+		s.wheelMu.Lock()
+		dx, dy, x, y, has := s.wheelDX, s.wheelDY, s.wheelX, s.wheelY, s.wheelHas
+		s.wheelHas = false
+		s.wheelDX, s.wheelDY = 0, 0
+		s.wheelMu.Unlock()
+		if !has {
+			continue
+		}
+		c := s.cdp.Load()
+		if c == nil {
+			continue
+		}
+		m := s.metrics.Load()
+		if m == nil {
+			continue
+		}
+		cx, cy, ok := s.toCSS(x, y, *m)
+		if !ok {
+			continue
+		}
+		c.call("Input.dispatchMouseEvent", map[string]any{
+			"type": "mouseWheel", "x": cx, "y": cy,
+			"deltaX": clampWheel(dx), "deltaY": clampWheel(dy),
+		}, time.Second)
+	}
+}
+
 // clampWheel 把滚轮增量钳到 [-1000, 1000]。NaN / ±Inf 一律当 0。
 // JSON 里的 null 解成 float64 的零值，也不会进 IsNaN 分支，两端都安全。
 func clampWheel(v float64) float64 {
@@ -414,14 +475,7 @@ func (s *session) handleInput(raw []byte, v *viewer) {
 		}, time.Second)
 
 	case "pointer.wheel":
-		x, y, ok := s.toCSS(ev.X, ev.Y, *m)
-		if !ok {
-			return
-		}
-		c.call("Input.dispatchMouseEvent", map[string]any{
-			"type": "mouseWheel", "x": x, "y": y,
-			"deltaX": clampWheel(ev.DX), "deltaY": clampWheel(ev.DY),
-		}, time.Second)
+		s.queueWheel(ev)
 
 	case "text.insert":
 		// 组合输入未确认时不发，避免把拼音写进网页。

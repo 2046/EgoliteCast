@@ -157,11 +157,29 @@ export function createSessionClient({
   }
 
   // 滚轮挂在 document 上（不只是 <video>）：黑边也能滚。面板自己需要滚动时放行。
+  // trackpad 的 wheel 事件有 60–120Hz，逐个发会让 data channel 和 CDP 排队；
+  // 这里按 ~16ms 合并成一条，累加增量。
+  let wheelPending = null;
+  let wheelTimer = 0;
+  function flushWheel() {
+    wheelTimer = 0;
+    const w = wheelPending;
+    wheelPending = null;
+    if (w) send({ type: 'pointer.wheel', x: w.x, y: w.y, dx: w.dx, dy: w.dy });
+  }
   function onWheel(e) {
     if (panelsSelector && e.target instanceof Element && e.target.closest(panelsSelector)) return;
     e.preventDefault();
     const p = normPointClamped(e.clientX, e.clientY);
-    send({ type: 'pointer.wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
+    if (wheelPending) {
+      wheelPending.x = p.x;
+      wheelPending.y = p.y;
+      wheelPending.dx += e.deltaX;
+      wheelPending.dy += e.deltaY;
+    } else {
+      wheelPending = { x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY };
+    }
+    if (!wheelTimer) wheelTimer = setTimeout(flushWheel, 16);
   }
 
   // --- 键盘 / IME / 粘贴 ---
@@ -336,6 +354,9 @@ export function createSessionClient({
     ime.removeEventListener('compositionend', onCompositionEnd);
     ime.removeEventListener('input', onInput);
     clearTimeout(flashTimer);
+    if (wheelTimer) clearTimeout(wheelTimer);
+    wheelTimer = 0;
+    wheelPending = null;
     try { if (dc) dc.close(); } catch (err) {}
     try { if (pc) pc.close(); } catch (err) {}
     dc = null;

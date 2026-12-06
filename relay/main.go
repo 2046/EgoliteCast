@@ -334,18 +334,21 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 		s.viewers[v] = struct{}{}
 		s.mu.Unlock()
 
+		var dropOnce sync.Once
 		drop := func() {
-			s.mu.Lock()
-			delete(s.viewers, v)
-			remaining := len(s.viewers)
-			s.mu.Unlock()
-			pc.Close()
-			// 观众全走了：顺带把这一路的采集停掉，别空转（App 端会按 unwatch.json 处理）。
-			if remaining == 0 && strings.HasPrefix(s.id, "space") {
-				if err := writeUnwatchRequest(relaySocketPath, s.id); err != nil {
-					log.Printf("[%s] 写 unwatch 失败: %v", s.id, err)
+			dropOnce.Do(func() {
+				s.mu.Lock()
+				delete(s.viewers, v)
+				remaining := len(s.viewers)
+				s.mu.Unlock()
+				pc.Close()
+				// 观众全走了：顺带把这一路的采集停掉，别空转（App 端会按 unwatch.json 处理）。
+				if remaining == 0 && strings.HasPrefix(s.id, "space") {
+					if err := writeUnwatchRequest(relaySocketPath, s.id); err != nil {
+						log.Printf("[%s] 写 unwatch 失败: %v", s.id, err)
+					}
 				}
-			}
+			})
 		}
 
 		pc.OnDataChannel(func(dc *webrtc.DataChannel) {
@@ -363,10 +366,17 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 		pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 			log.Printf("[%s] 观众端: %s", s.id, state)
 			switch state {
-			case webrtc.PeerConnectionStateFailed,
-				webrtc.PeerConnectionStateClosed,
-				webrtc.PeerConnectionStateDisconnected:
+			case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 				drop()
+			case webrtc.PeerConnectionStateDisconnected:
+				// ICE 抖动（丢包、网络切换）很常见，通常会自己恢复。
+				// 给 5 秒恢复窗口，别一断就把整路采集停掉。
+				time.AfterFunc(5*time.Second, func() {
+					st := pc.ConnectionState()
+					if st == webrtc.PeerConnectionStateDisconnected || st == webrtc.PeerConnectionStateFailed {
+						drop()
+					}
+				})
 			}
 		})
 
