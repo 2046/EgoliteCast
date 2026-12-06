@@ -768,11 +768,13 @@ func main() {
 		http.ServeFile(w, r, filepath.Join(*webDir, "session.html"))
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
+		if r.URL.Path == "/" {
+			http.ServeFile(w, r, filepath.Join(*webDir, "index.html"))
 			return
 		}
-		http.ServeFile(w, r, filepath.Join(*webDir, "index.html"))
+		// 页面目录根下的静态文件（favicon、apple-touch-icon 等）。
+		// http.ServeFile 自己会清洗路径，带 .. 的请求会直接 400。
+		http.ServeFile(w, r, filepath.Join(*webDir, r.URL.Path))
 	})
 
 	log.Printf("EgoliteCast relay 监听 %s，页面 %s", *listen, filepath.Clean(*webDir))
