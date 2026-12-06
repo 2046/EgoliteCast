@@ -150,7 +150,7 @@
   #overlay[hidden] { display: none; }
   #overlay.show { opacity: 1; }
   #overlay .panel {
-    width: min(1200px, 92vw); height: min(780px, 86vh);
+    width: min(1020px, 92vw); height: min(702px, 86vh);
     display: flex; flex-direction: column;
     background: #111; border: 1px solid rgba(255,255,255,.1);
     border-radius: 14px; overflow: hidden;
