@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         config = loadConfig()
+        // 从另一台机器该打开的地址（绑通配地址时换成主网卡 IP）。
+        NSLog("viewer address: %@", AppAddress.viewerBase(listen: config.listen).absoluteString)
 
         let relay = RelaySupervisor(config: config)
         self.relay = relay

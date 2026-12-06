@@ -48,6 +48,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(grant)
         }
 
+        // 从另一台机器打开时用这个地址；点击复制。
+        let base = AppAddress.viewerBase(listen: config.listen)
+        let address = NSMenuItem(title: "Address: \(base.absoluteString)", action: #selector(copyAddress), keyEquivalent: "")
+        address.target = self
+        menu.addItem(address)
+
         menu.addItem(.separator())
 
         for (index, runner) in runners.enumerated() {
@@ -131,6 +137,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(viewerURL(for: sender.tag).absoluteString, forType: .string)
+    }
+
+    @objc private func copyAddress() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(AppAddress.viewerBase(listen: config.listen).absoluteString, forType: .string)
     }
 
     @objc private func restartCapture() {

@@ -34,7 +34,7 @@ final class RelaySupervisor {
     }
 
     var viewerURL: URL {
-        URL(string: "http://\(config.listen)/") ?? URL(string: "http://127.0.0.1:8787/")!
+        AppAddress.viewerBase(listen: config.listen)
     }
 
     func start() {

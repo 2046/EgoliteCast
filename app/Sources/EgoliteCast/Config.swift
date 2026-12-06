@@ -75,7 +75,9 @@ enum CaptureProfile: String, CaseIterable {
 }
 
 struct AppConfig: Codable {
-    var listen = "127.0.0.1:8787"
+    /// 默认对所有网卡监听：装上就能从另一台机器打开，不用先改配置。
+    /// 只在本机用的话可以改回 "127.0.0.1:8787"。
+    var listen = "0.0.0.0:8787"
     var authn = "none"
     var defaultBundleID = "com.citrolabs.ego.lite"
     /// WebRTC 打洞用的 STUN/TURN。缺省（旧配置没这个键）用内置的 STUN 列表。
