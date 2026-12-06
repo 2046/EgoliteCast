@@ -106,7 +106,6 @@ onBeforeUnmount(() => {
       <div class="grid" v-else aria-hidden="true">
         <div class="card skeleton" v-for="n in 3" :key="n">
           <div class="thumb"></div>
-          <div class="meta"><div class="sk-line"></div></div>
         </div>
       </div>
 
