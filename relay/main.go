@@ -246,8 +246,6 @@ func handleUnwatch(socketPath string) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		// 窗口尺寸还原放到后台做，别让关浮层等一次 CDP 往返。
-		go restoreWindow(id)
 		w.WriteHeader(http.StatusAccepted)
 		w.Write([]byte("{\"ok\":true}"))
 	}
@@ -433,7 +431,6 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 						if err := writeUnwatchRequest(relaySocketPath, s.id); err != nil {
 							log.Printf("[%s] 写 unwatch 失败: %v", s.id, err)
 						}
-						restoreWindow(s.id)
 					}()
 				}
 			})

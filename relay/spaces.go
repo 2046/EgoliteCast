@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -166,10 +165,12 @@ type tabProbe struct {
 	Visible bool   `json:"v"`
 	Title   string `json:"t"`
 	URL     string `json:"u"`
+	Width   int    `json:"w"`
+	Height  int    `json:"h"`
 }
 
 func probeTab(wsURL string) (tabProbe, error) {
-	raw, err := evalString(wsURL, "JSON.stringify({v:document.visibilityState,t:document.title,u:location.href})")
+	raw, err := evalString(wsURL, "JSON.stringify({v:document.visibilityState==='visible',t:document.title,u:location.href,w:innerWidth,h:innerHeight})")
 	if err != nil {
 		return tabProbe{}, err
 	}
@@ -548,24 +549,6 @@ func readWatchFailure(socketPath, spaceID string) string {
 	return f.Error
 }
 
-// 观看时的规范窗口尺寸：14 寸 MacBook 的默认逻辑分辨率。
-// 源窗口更大就缩到这个尺寸，采集输出也按它封顶；关掉观看后还原。
-const (
-	watchWidth  = 1512
-	watchHeight = 982
-)
-
-type savedWindow struct {
-	WS       string
-	WindowID int
-	Bounds   spaceBounds
-}
-
-var (
-	origMu      sync.Mutex
-	origWindows = map[string]savedWindow{}
-)
-
 // startWatch 激活目标窗口 → 确认它在屏 → 写请求 → 等 App 把会话注册上来。
 func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 	card, err := findSpace(reg, id)
@@ -573,11 +556,10 @@ func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 		return "", http.StatusNotFound, err
 	}
 
-	// 1) 让目标窗口/标签拿到前台；顺手把过大的窗口收到 14 寸大小。
+	// 1) 让目标窗口/标签拿到前台
 	if browserWS, err := fetchBrowserWS(cdpHTTPBase(reg)); err == nil {
 		if bc, err := dialWS(browserWS); err == nil {
 			_, _ = bc.call("Target.activateTarget", map[string]any{"targetId": card.TargetID}, 3*time.Second)
-			fitWindowForWatch(bc, browserWS, &card)
 			bc.close()
 		}
 	}
@@ -625,60 +607,4 @@ func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return "", http.StatusGatewayTimeout, fmt.Errorf("等待采集启动超时")
-}
-
-// fitWindowForWatch 把目标窗口收到 14 寸大小；只缩不放，原尺寸留给 unwatch 还原。
-func fitWindowForWatch(bc *cdpClient, browserWS string, card *spaceCard) {
-	var got struct {
-		WindowID int         `json:"windowId"`
-		Bounds   spaceBounds `json:"bounds"`
-	}
-	raw, err := bc.call("Browser.getWindowForTarget", map[string]any{"targetId": card.TargetID}, 3*time.Second)
-	if err != nil || json.Unmarshal(raw, &got) != nil || got.Bounds.Width <= 0 {
-		return
-	}
-	card.Bounds = got.Bounds
-	if got.Bounds.Width <= watchWidth && got.Bounds.Height <= watchHeight {
-		return
-	}
-	origMu.Lock()
-	if _, ok := origWindows[card.ID]; !ok {
-		origWindows[card.ID] = savedWindow{WS: browserWS, WindowID: got.WindowID, Bounds: got.Bounds}
-	}
-	origMu.Unlock()
-	nb := got.Bounds
-	nb.Width = watchWidth
-	nb.Height = watchHeight
-	if _, err := bc.call("Browser.setWindowBounds", map[string]any{
-		"windowId": got.WindowID, "bounds": nb,
-	}, 3*time.Second); err != nil {
-		log.Printf("[%s] 收窗口到 %dx%d 失败: %v", card.ID, watchWidth, watchHeight, err)
-		return
-	}
-	card.Bounds = nb
-	log.Printf("[%s] 窗口收到 %dx%d（原 %dx%d）", card.ID, watchWidth, watchHeight,
-		int(got.Bounds.Width), int(got.Bounds.Height))
-}
-
-// restoreWindow 关掉观看后把窗口尺寸还回去。
-func restoreWindow(spaceID string) {
-	origMu.Lock()
-	saved, ok := origWindows[spaceID]
-	delete(origWindows, spaceID)
-	origMu.Unlock()
-	if !ok {
-		return
-	}
-	bc, err := dialWS(saved.WS)
-	if err != nil {
-		return
-	}
-	defer bc.close()
-	if _, err := bc.call("Browser.setWindowBounds", map[string]any{
-		"windowId": saved.WindowID, "bounds": saved.Bounds,
-	}, 3*time.Second); err != nil {
-		log.Printf("[%s] 还原窗口尺寸失败: %v", spaceID, err)
-		return
-	}
-	log.Printf("[%s] 窗口尺寸已还原", spaceID)
 }

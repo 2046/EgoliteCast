@@ -9,10 +9,33 @@ const props = defineProps({
 const emit = defineEmits(['close']);
 
 const visible = ref(false);
+const panelEl = ref(null);
+const bodyEl = ref(null);
 const videoEl = ref(null);
 const imeEl = ref(null);
 const statusEl = ref(null);
 const client = shallowRef(null);
+
+/// 面板跟随视频实际比例：高先吃满 86vh（上限 768），宽度按视频宽高比反推；
+/// 宽度顶到 92vw（上限 1366）时反过来压高度。这样画面 1:1，不留黑边。
+function fitPanel() {
+  const v = videoEl.value;
+  const panel = panelEl.value;
+  if (!v || !panel || !v.videoWidth || !v.videoHeight) return;
+  const aspect = v.videoWidth / v.videoHeight;
+  const maxW = Math.min(window.innerWidth * 0.92, 1366);
+  const maxH = Math.min(window.innerHeight * 0.86, 768);
+  // 标题栏 + 边框占掉的高度（与面板宽度无关，取一次即可）
+  const chromeH = Math.max(0, panel.offsetHeight - (bodyEl.value?.offsetHeight || 0));
+  let bodyH = Math.max(120, maxH - chromeH);
+  let bodyW = bodyH * aspect;
+  if (bodyW > maxW) {
+    bodyW = maxW;
+    bodyH = bodyW / aspect;
+  }
+  panel.style.width = `${Math.round(bodyW)}px`;
+  panel.style.height = `${Math.round(bodyH + chromeH)}px`;
+}
 
 function setStatus(text) {
   if (!statusEl.value) return;
@@ -49,6 +72,15 @@ function close() {
 }
 
 onMounted(() => {
+  const v = videoEl.value;
+  if (v) {
+    v.addEventListener('loadedmetadata', fitPanel);
+    // 采集分辨率中途变了（源窗口被改）时 videoWidth 会变，重算一次
+    v.addEventListener('resize', fitPanel);
+  }
+  window.addEventListener('resize', fitPanel);
+  fitPanel();
+
   client.value = createSessionClient({
     id: props.spaceId,
     video: videoEl.value,
@@ -65,6 +97,12 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  const v = videoEl.value;
+  if (v) {
+    v.removeEventListener('loadedmetadata', fitPanel);
+    v.removeEventListener('resize', fitPanel);
+  }
+  window.removeEventListener('resize', fitPanel);
   if (client.value) {
     try { client.value.close(); } catch (err) {}
     client.value = null;
@@ -76,12 +114,12 @@ defineExpose({ close });
 
 <template>
   <div id="overlay" :class="{ show: visible }" @click.self="close">
-    <div class="panel">
+    <div ref="panelEl" class="panel">
       <div class="bar">
         <span class="t">{{ title }}</span>
         <button aria-label="Close" @click="close">✕</button>
       </div>
-      <div class="body">
+      <div ref="bodyEl" class="body">
         <video ref="videoEl" autoplay playsinline muted></video>
         <textarea
           ref="imeEl"

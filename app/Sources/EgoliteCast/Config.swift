@@ -31,9 +31,10 @@ enum CaptureProfile: String, CaseIterable {
         }
     }
 
-    // 观看时的窗口已收到 14 寸（1512×982pt），采集按 1x 像素输出，不再按 retina 2x 采。
-    var maxWidth: Int { self == .sharp ? 1512 : 1280 }
-    var maxHeight: Int { self == .sharp ? 982 : 800 }
+    // 采集输出上限 1366×768，按 1x 像素输出。源窗口不动（ego 不让改窗口尺寸），
+    // 观众端弹窗跟着实际流的宽高比走，不留黑边。
+    var maxWidth: Int { self == .sharp ? 1366 : 1280 }
+    var maxHeight: Int { self == .sharp ? 768 : 800 }
     var fps: Int { 30 }
     var bitrate: Int { self == .sharp ? 8_000_000 : 3_000_000 }
 }
