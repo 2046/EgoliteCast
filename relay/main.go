@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -353,10 +354,33 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if _, err := pc.AddTrack(track); err != nil {
+		sender, err := pc.AddTrack(track)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+
+		// 浏览器的 PLI / FIR：解码端发现丢了参考帧会来要关键帧。
+		// 转成采集端的 force-key，远端链路不好时不用干等下一个自然关键帧。
+		go func() {
+			var last time.Time
+			for {
+				packets, _, err := sender.ReadRTCP()
+				if err != nil {
+					return
+				}
+				for _, p := range packets {
+					switch p.(type) {
+					case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+						if time.Since(last) >= 500*time.Millisecond {
+							last = time.Now()
+							log.Printf("[%s] 观众请求关键帧", s.id)
+							s.requestKeyframe()
+						}
+					}
+				}
+			}
+		}()
 
 		v := &viewer{pc: pc, track: track}
 		v.needKey.Store(true)
@@ -418,6 +442,10 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 		pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 			log.Printf("[%s] 观众端: %s", s.id, state)
 			switch state {
+			case webrtc.PeerConnectionStateConnected:
+				// 协商时的那个关键帧可能赶在 DTLS 就绪前写出去，远端收不到。
+				// 连上之后补一帧，别让观众等自然关键帧。
+				time.AfterFunc(300*time.Millisecond, s.requestKeyframe)
 			case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 				drop()
 			case webrtc.PeerConnectionStateDisconnected:

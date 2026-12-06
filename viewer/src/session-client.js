@@ -428,6 +428,33 @@ export function createSessionClient({
   function onVideoEvent(e) {
     emitLog('video ' + e.type + ' t=' + (video.currentTime || 0).toFixed(2));
   }
+  // 诊断：WebRTC 接收统计，判断远端链路是不是瓶颈（码率、丢包、RTT、解码帧数）。
+  let lastRtc = { bytes: 0, at: 0, lost: 0 };
+  async function logRtcStats() {
+    const conn = pc;
+    if (!conn || closed) return;
+    try {
+      const report = await conn.getStats();
+      let inb = null, pair = null;
+      report.forEach((r) => {
+        if (r.type === 'inbound-rtp' && r.kind === 'video') inb = r;
+        if (r.type === 'candidate-pair' && (r.selected || r.nominated)) pair = r;
+      });
+      if (!inb && !pair) return;
+      const now = Date.now();
+      const bytes = inb && inb.bytesReceived ? inb.bytesReceived : 0;
+      const dt = lastRtc.at ? (now - lastRtc.at) / 1000 : 0;
+      const kbps = dt > 0 && bytes >= lastRtc.bytes ? Math.round((bytes - lastRtc.bytes) * 8 / dt / 1000) : -1;
+      const lost = inb && inb.packetsLost ? inb.packetsLost : 0;
+      emitLog('rtc kbps=' + kbps
+        + ' lost=' + lost + '/' + (lost - lastRtc.lost)
+        + ' frames=' + (inb && inb.framesDecoded != null ? inb.framesDecoded : '-')
+        + ' dropped=' + (inb && inb.framesDropped != null ? inb.framesDropped : '-')
+        + ' jitter=' + (inb && inb.jitter != null ? Math.round(inb.jitter * 1000) + 'ms' : '-')
+        + ' rtt=' + (pair && pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) + 'ms' : '-'));
+      lastRtc = { bytes, at: now, lost };
+    } catch (err) {}
+  }
   video.addEventListener('waiting', onVideoEvent);
   video.addEventListener('playing', onVideoEvent);
   video.addEventListener('stalled', onVideoEvent);
@@ -438,6 +465,7 @@ export function createSessionClient({
       + ' vw=' + (video.videoWidth || 0) + ' paused=' + video.paused
       + ' state=' + (pc ? pc.connectionState : '-')
       + ' ageMs=' + (hostStats && hostStats.ageMs != null ? hostStats.ageMs : '-'));
+    logRtcStats();
   }, 3000);
 
   video.addEventListener('pointerdown', onPointerDown);
