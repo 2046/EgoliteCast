@@ -11,6 +11,9 @@ const ready = ref(false);          // 收到过一条 SSE 消息
 const emptyText = ref('');
 // 调试：?skeleton=1 让骨架常驻，方便看样式。
 const forceSkeleton = new URLSearchParams(location.search).has('skeleton');
+// 骨架延迟 200ms 出现：数据在这个窗口内到达就完全看不到骨架，避免闪一下。
+const showSkeleton = ref(forceSkeleton);
+let skeletonTimer = 0;
 
 let events = null;
 
@@ -25,6 +28,7 @@ function connectEvents() {
     if (msg.type === 'hello' || msg.type === 'spaces') {
       spaces.value = msg.spaces || [];
       emptyText.value = READY_TEXT;
+      clearTimeout(skeletonTimer);
       if (!forceSkeleton) ready.value = true;
     }
   };
@@ -32,6 +36,7 @@ function connectEvents() {
     // EventSource 会自己重连；只有还没拿到数据时才提示
     if (spaces.value.length === 0 && !forceSkeleton) {
       emptyText.value = 'Cannot reach relay';
+      clearTimeout(skeletonTimer);
       ready.value = true;
     }
   };
@@ -78,6 +83,9 @@ function onKeydown(e) {
 
 onMounted(() => {
   connectEvents();
+  if (!forceSkeleton) {
+    skeletonTimer = setTimeout(() => { showSkeleton.value = true; }, 200);
+  }
   document.addEventListener('keydown', onKeydown);
   window.addEventListener('pageshow', resetCards);
   window.addEventListener('pagehide', resetCards);
@@ -85,6 +93,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   events?.close();
+  clearTimeout(skeletonTimer);
   document.removeEventListener('keydown', onKeydown);
   window.removeEventListener('pageshow', resetCards);
   window.removeEventListener('pagehide', resetCards);
@@ -105,7 +114,7 @@ onBeforeUnmount(() => {
         />
       </div>
       <!-- 首帧骨架屏：和真卡片同样的栅格、同样的缩略图比例，数据到了原地替换 -->
-      <div class="grid" v-else aria-hidden="true">
+      <div class="grid" v-else-if="showSkeleton" aria-hidden="true">
         <div class="card skeleton" v-for="n in 3" :key="n">
           <div class="thumb"></div>
         </div>

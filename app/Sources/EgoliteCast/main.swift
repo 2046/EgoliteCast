@@ -88,6 +88,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSLog("[watch] %@ window=%d", req.spaceID, req.windowID)
         lastWatch = (req.requestId ?? 0, req.spaceID)
 
+        // 这一路已经在采：直接复用。重启会打断现有观众的流，新弹窗还要多等几秒。
+        if runners.contains(where: { $0.config.id == req.spaceID }) {
+            NSLog("[watch] %@ already capturing, reuse", req.spaceID)
+            addRelaySession(id: req.spaceID, account: "space", cdp: req.ws)
+            return
+        }
+
         guard let port = URL(string: req.ws)?.port,
               let pid = SessionRunner.pidForPort(port) else {
             failWatch(req, "ego lite is not running")
