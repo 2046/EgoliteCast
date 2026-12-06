@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// previewHub 现在只负责首页的 Space 目录：
-// 每 3 秒（有 SSE 订阅者时）枚举一次，目录变了才推一条 spaces 事件。
-// 缩略图不再定时截图——卡片只在首次加载时取一张静态图，避免和投屏抢窗口。
+// previewHub 现在只负责首页的 Space 目录:
+// 每 3 秒(有 SSE 订阅者时)枚举一次,目录变了才推一条 spaces 事件
+// 缩略图不再定时截图——卡片只在首次加载时取一张静态图,避免和投屏抢窗口
 type previewHub struct {
 	mu      sync.Mutex
 	subs    map[chan []byte]struct{}
@@ -43,7 +43,7 @@ func (h *previewHub) hasSubs() bool {
 	return len(h.subs) > 0
 }
 
-// broadcast 推一条 JSON 事件。订阅者读不过来就丢掉这条，轮询不能因此阻塞。
+// broadcast 推一条 JSON 事件.订阅者读不过来就丢掉这条,轮询不能因此阻塞
 func (h *previewHub) broadcast(v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -59,7 +59,7 @@ func (h *previewHub) broadcast(v any) {
 	}
 }
 
-// helloJSON 是连接建立时的初始目录。
+// helloJSON 是连接建立时的初始目录
 func (h *previewHub) helloJSON(reg *registry) []byte {
 	cards, err := buildSpaces(reg)
 	h.mu.Lock()
@@ -75,7 +75,7 @@ func (h *previewHub) helloJSON(reg *registry) []byte {
 	return data
 }
 
-// run 每 3 秒枚举一次目录；没有订阅者时完全停下，等下一个观众连上来立即跑一轮。
+// run 每 3 秒枚举一次目录;没有订阅者时完全停下,等下一个观众连上来立即跑一轮
 func (h *previewHub) run(reg *registry) {
 	for {
 		time.Sleep(time.Second)
@@ -119,7 +119,7 @@ func (h *previewHub) publishCatalog(cards []spaceCard) {
 	}
 }
 
-// handleEvents 是首页订阅的 SSE 端点。
+// handleEvents 是首页订阅的 SSE 端点
 func handleEvents(reg *registry, hub *previewHub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		fl, ok := w.(http.Flusher)

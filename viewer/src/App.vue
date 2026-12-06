@@ -9,9 +9,9 @@ const errors = reactive({});       // spaceId -> message
 const overlay = ref(null);         // { spaceId, title }
 const ready = ref(false);          // 收到过一条 SSE 消息
 const emptyText = ref('');
-// 调试：?skeleton=1 让骨架常驻，方便看样式。
+// 调试:?skeleton=1 让骨架常驻,方便看样式
 const forceSkeleton = new URLSearchParams(location.search).has('skeleton');
-// 骨架延迟 200ms 出现：数据在这个窗口内到达就完全看不到骨架，避免闪一下。
+// 骨架延迟 200ms 出现:数据在这个窗口内到达就完全看不到骨架,避免闪一下
 const showSkeleton = ref(forceSkeleton);
 let skeletonTimer = 0;
 
@@ -19,7 +19,7 @@ let events = null;
 
 const READY_TEXT = 'No spaces yet. Open a window in ego lite and this page will list it.';
 
-/// SSE：relay 在卡片目录变化时推一条 spaces 事件；首帧是 hello。
+/// SSE:relay 在卡片目录变化时推一条 spaces 事件;首帧是 hello
 function connectEvents() {
   events = new EventSource('/events');
   events.onmessage = (ev) => {
@@ -33,7 +33,7 @@ function connectEvents() {
     }
   };
   events.onerror = () => {
-    // EventSource 会自己重连；只有还没拿到数据时才提示
+    // EventSource 会自己重连;只有还没拿到数据时才提示
     if (spaces.value.length === 0 && !forceSkeleton) {
       emptyText.value = 'Cannot reach relay';
       clearTimeout(skeletonTimer);
@@ -63,7 +63,7 @@ async function openSpace(space) {
   }
 }
 
-// 卡片缩略图和浮层面板共用这一个过渡名：浏览器把卡片原地放大成面板、关掉时收回卡片。
+// 卡片缩略图和浮层面板共用这一个过渡名:浏览器把卡片原地放大成面板,关掉时收回卡片
 const VT_NAME = 'space-media';
 
 function thumbOf(spaceId) {
@@ -77,8 +77,8 @@ function showOverlay(next) {
     return;
   }
 
-  // 旧快照：缩略图叫 space-media（面板这时还没挂载）。新快照里同名的是面板（CSS 里写死），
-  // 所以新快照前要把缩略图的名字摘掉，否则同一帧里两处重名。
+  // 旧快照:缩略图叫 space-media(面板这时还没挂载).新快照里同名的是面板(CSS 里写死),
+  // 所以新快照前要把缩略图的名字摘掉,否则同一帧里两处重名
   thumb.style.viewTransitionName = VT_NAME;
   document.startViewTransition(async () => {
     overlay.value = next;
@@ -96,7 +96,7 @@ function closeOverlay() {
   const thumb = thumbOf(cur.spaceId);
   const hide = () => {
     overlay.value = null;
-    // 卡片状态复位（bfcache 回来时也走这里）
+    // 卡片状态复位(bfcache 回来时也走这里)
     for (const id of Object.keys(starting)) starting[id] = false;
     fetch('/unwatch/' + encodeURIComponent(cur.spaceId), { method: 'POST', keepalive: true }).catch(() => {});
   };
@@ -106,7 +106,7 @@ function closeOverlay() {
     return;
   }
 
-  // 旧快照：面板叫 space-media（缩略图这时没名字）。新快照前给缩略图补上名字，过渡结束再摘。
+  // 旧快照:面板叫 space-media(缩略图这时没名字).新快照前给缩略图补上名字,过渡结束再摘
   const vt = document.startViewTransition(async () => {
     hide();
     await nextTick();
@@ -115,7 +115,7 @@ function closeOverlay() {
   vt.finished.finally(() => { thumb.style.viewTransitionName = ''; });
 }
 
-/// bfcache 恢复 / 关闭浮层时把卡片状态复位，避免卡住点不动。
+/// bfcache 恢复 / 关闭浮层时把卡片状态复位,避免卡住点不动
 function resetCards() {
   for (const id of Object.keys(starting)) starting[id] = false;
 }

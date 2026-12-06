@@ -1,6 +1,6 @@
 import Foundation
 
-/// 页面视口尺寸（CSS px）。内容区裁剪只需要这两个数。
+/// 页面视口尺寸(CSS px).内容区裁剪只需要这两个数
 struct ViewportInfo {
     let cssWidth: Double
     let cssHeight: Double
@@ -29,15 +29,15 @@ struct CDPTarget: Decodable {
     let webSocketDebuggerUrl: String?
 }
 
-/// 只做一件事：问一眼页面视口多大。
-/// 用 URLSessionWebSocketTask 直接说 CDP 的 JSON 协议，不引第三方依赖。
+/// 只做一件事:问一眼页面视口多大
+/// 用 URLSessionWebSocketTask 直接说 CDP 的 JSON 协议,不引第三方依赖
 func fetchViewport(cdp base: URL, timeout: TimeInterval = 3) async throws -> ViewportInfo {
     let conf = URLSessionConfiguration.ephemeral
     conf.timeoutIntervalForRequest = timeout
     let session = URLSession(configuration: conf)
     defer { session.invalidateAndCancel() }
 
-    // cdp 可能直接就是某个 tab 的 ws://（Space 场景），那就跳过 /json/list。
+    // cdp 可能直接就是某个 tab 的 ws://(Space 场景),那就跳过 /json/list
     var wsURL: URL
     if let scheme = base.scheme?.lowercased(), scheme == "ws" || scheme == "wss" {
         wsURL = base

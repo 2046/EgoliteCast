@@ -10,13 +10,13 @@ public struct CaptureConfig {
     public var maxWidth = 1920
     public var maxHeight = 1200
     public var bitrate = 8_000_000
-    /// 档位名。只记在 stats 里给人看，不影响采集参数（采集参数由宿主按档位算好后填）。
+    /// 档位名.只记在 stats 里给人看,不影响采集参数(采集参数由宿主按档位算好后填)
     public var profile = "sharp"
     public var socketPath: String?
     public var outPath: String?
     public var session = "s1"
     public var account = ""
-    /// 有 CDP 地址时，用页面视口算出浏览器 chrome 的高度，只采内容区。
+    /// 有 CDP 地址时,用页面视口算出浏览器 chrome 的高度,只采内容区
     public var cdpURL: URL?
     public var contentOnly = true
 
@@ -35,7 +35,7 @@ public struct CaptureSnapshot {
     public var keyframes = 0
     public var encodeP50 = 0.0
     public var encodeP95 = 0.0
-    /// 裁掉的顶部 chrome，单位 point；0 表示整窗采集。
+    /// 裁掉的顶部 chrome,单位 point;0 表示整窗采集
     public var chromePt = 0
     public var started = Date()
 
@@ -58,7 +58,7 @@ public enum CaptureError: Error, CustomStringConvertible {
     }
 }
 
-/// 一路采集：选窗口 → 裁剪内容区 → SCStream → H.264 → sink。
+/// 一路采集:选窗口 → 裁剪内容区 → SCStream → H.264 → sink
 public final class CaptureEngine {
     private let config: CaptureConfig
     private var stream: SCStream?
@@ -76,7 +76,7 @@ public final class CaptureEngine {
     public private(set) var snapshot = CaptureSnapshot()
     public var onSnapshot: ((CaptureSnapshot) -> Void)?
     public var onLog: ((String) -> Void)?
-    /// 采集流被系统停掉时（窗口关闭、分辨率切换等）回调，交给上层决定重启。
+    /// 采集流被系统停掉时(窗口关闭,分辨率切换等)回调,交给上层决定重启
     public var onStreamStop: ((String) -> Void)?
 
     public init(config: CaptureConfig) {
@@ -94,7 +94,7 @@ public final class CaptureEngine {
         let app = window.owningApplication
         let frame = window.frame
 
-        // 只采页面内容区：顶部 chrome 的高度 = 窗口高 - 视口高（都用 point）。
+        // 只采页面内容区:顶部 chrome 的高度 = 窗口高 - 视口高(都用 point)
         var chrome: CGFloat = 0
         if config.contentOnly, let cdp = config.cdpURL {
             do {
@@ -198,8 +198,8 @@ public final class CaptureEngine {
     }
 
     public func stop() async {
-        // 可能被 loop 和 SessionRunner.stop 同时调用；SCStream 只能 stop 一次，
-        // 重复 stop 会触发 libdispatch 的 "Resurrection of an object" 崩溃。
+        // 可能被 loop 和 SessionRunner.stop 同时调用;SCStream 只能 stop 一次,
+        // 重复 stop 会触发 libdispatch 的 "Resurrection of an object" 崩溃
         stopLock.lock()
         if stopped {
             stopLock.unlock()
@@ -223,7 +223,7 @@ public final class CaptureEngine {
         runner = nil
     }
 
-    /// 采集出来的浏览器 chrome 高度（point）。测试和诊断用。
+    /// 采集出来的浏览器 chrome 高度(point).测试和诊断用
     public var chromeHeight: Int { Int(chromePt.rounded()) }
 
     private func startStatsTimer() {

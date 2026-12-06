@@ -21,7 +21,7 @@ const fullscreenLabel = ref('Enter Full Screen');
 const menuPos = ref({ left: '0px', top: '0px' });
 const panelHtml = ref('');
 
-/// 统计消息由 client 回调进来，面板渲染用它。
+/// 统计消息由 client 回调进来,面板渲染用它
 let hostStats = null;
 let panelTimer = null;
 let flashTimer = null;
@@ -44,10 +44,10 @@ function flash(text) {
   }, 1500);
 }
 
-// --- 剪贴板浮层（兜底） ---
+// --- 剪贴板浮层(兜底) ---
 
-/// 兜底路径：relay 回传的选区。安全上下文里可以直接 writeText；
-/// 否则（或写入失败）弹浮层让人手动复制，别静默失败。
+/// 兜底路径:relay 回传的选区.安全上下文里可以直接 writeText;
+/// 否则(或写入失败)弹浮层让人手动复制,别静默失败
 async function applyClipboard(text) {
   if (!text) {
     flash('Nothing selected on host');
@@ -201,7 +201,7 @@ function onContextMenu(e) {
   openMenu(e.clientX, e.clientY);
 }
 
-// 菜单开着时：点菜单外关掉；点在画面上顺手吞掉，免得误触发远端点击。
+// 菜单开着时:点菜单外关掉;点在画面上顺手吞掉,免得误触发远端点击
 function onDocumentPointerDown(e) {
   if (!menuOpen.value) return;
   if (menuEl.value && menuEl.value.contains(e.target)) return;
@@ -241,7 +241,7 @@ onMounted(() => {
   window.addEventListener('resize', onWindowClose);
   window.addEventListener('pagehide', () => { if (client.value) client.value.close(); });
 
-  // 给测试和自动化用。
+  // 给测试和自动化用
   window.__egolite = {
     state: () => ({
       session: sid.value,

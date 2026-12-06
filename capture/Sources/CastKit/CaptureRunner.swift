@@ -14,7 +14,7 @@ protocol FrameSink: AnyObject {
     func close()
 }
 
-/// 写 Annex B 到文件。关键帧前已经由 Encoder 贴好 SPS/PPS。
+/// 写 Annex B 到文件.关键帧前已经由 Encoder 贴好 SPS/PPS
 final class FileSink: FrameSink {
     private let url: URL
     private let handle: FileHandle
@@ -51,9 +51,9 @@ final class FileSink: FrameSink {
     }
 }
 
-/// 写帧到 relay 的 Unix socket。
+/// 写帧到 relay 的 Unix socket
 ///
-/// 封装：u32 总长 | u32 头长 | JSON 头 | H.264 Annex B
+/// 封装:u32 总长 | u32 头长 | JSON 头 | H.264 Annex B
 final class SocketSink: FrameSink {
     private let path: String
     private let width: Int
@@ -64,7 +64,7 @@ final class SocketSink: FrameSink {
     private var forceKeyPending = false
     private var bitratePending: Int?
     private var broken = false
-    /// relay 重启或断开时回调，让上层重建整条采集。
+    /// relay 重启或断开时回调,让上层重建整条采集
     var onBroken: (() -> Void)?
     private(set) var bytes = 0
     private(set) var frames = 0
@@ -108,13 +108,13 @@ final class SocketSink: FrameSink {
         }
         self.fd = fd
 
-        // 第一帧是 hello：relay 靠它认出这是哪个会话。
+        // 第一帧是 hello:relay 靠它认出这是哪个会话
         let accountField = account.isEmpty ? "" : ",\"account\":\"\(account)\""
         let hello = "{\"v\":0,\"kind\":\"hello\",\"session\":\"\(session)\"\(accountField)}"
             .data(using: .utf8)!
         writeFrame(header: hello, payload: Data())
 
-        // relay 会在新观众加入时要求立刻出一个关键帧。
+        // relay 会在新观众加入时要求立刻出一个关键帧
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.readControlLoop()
         }
@@ -135,7 +135,7 @@ final class SocketSink: FrameSink {
         return pending
     }
 
-    /// relay 下发的目标码率；没有新值就返回 nil。
+    /// relay 下发的目标码率;没有新值就返回 nil
     func takeBitrate() -> Int? {
         lock.lock()
         defer { lock.unlock() }
@@ -178,7 +178,7 @@ final class SocketSink: FrameSink {
                     lock.unlock()
                 }
             default:
-                // 兼容旧格式：只看字符串
+                // 兼容旧格式:只看字符串
                 if header.contains("force-key") {
                     lock.lock()
                     forceKeyPending = true
@@ -308,7 +308,7 @@ final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 of outputType: SCStreamOutputType) {
         guard outputType == .screen, sampleBuffer.isValid else { return }
 
-        // idle / blank 帧不送编码器：SCK 在画面静止时会重复标记，送进去只会浪费码流。
+        // idle / blank 帧不送编码器:SCK 在画面静止时会重复标记,送进去只会浪费码流
         if let arr = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
            let raw = arr.first?[SCStreamFrameInfo.status] as? Int,
            let status = SCFrameStatus(rawValue: raw),

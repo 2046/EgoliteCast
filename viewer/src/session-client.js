@@ -1,19 +1,19 @@
-// 观看端的「连接 + 输入」：WebRTC 收流、data channel、指针/滚轮/键盘/IME/剪贴板。
+// 观看端的"连接 + 输入":WebRTC 收流,data channel,指针/滚轮/键盘/IME/剪贴板
 //
-// 页面只负责 UI（统计面板、右键菜单、浮层、剪贴板浮层），这里不碰页面结构，
-// 只往传入的 video / ime / status 上挂东西。session.html 和首页浮层共用这一个模块。
+// 页面只负责 UI(统计面板,右键菜单,浮层,剪贴板浮层),这里不碰页面结构,
+// 只往传入的 video / ime / status 上挂东西.session.html 和首页浮层共用这一个模块
 
 const KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'Delete',
   'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End',
   'PageUp', 'PageDown']);
 
-/// CDP 的修饰键位掩码：Alt=1、Ctrl=2、Meta=4、Shift=8。
+/// CDP 的修饰键位掩码:Alt=1,Ctrl=2,Meta=4,Shift=8
 function modBits(e) {
   return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 }
 
-/// 同步复制：观众页多半是普通 HTTP（非安全上下文），浏览器根本不给 navigator.clipboard，
-/// 而 execCommand('copy') 必须在按键手势里同步调用，所以用临时 textarea。
+/// 同步复制:观众页多半是普通 HTTP(非安全上下文),浏览器根本不给 navigator.clipboard,
+/// 而 execCommand('copy') 必须在按键手势里同步调用,所以用临时 textarea
 function copyTextSync(text, focusEl) {
   if (!text) return false;
   const ta = document.createElement('textarea');
@@ -68,16 +68,16 @@ export function createSessionClient({
   let closed = false;
   let hostStats = null;
   let composing = false;
-  /// 远端页面的选区文字缓存：⌘C 复制的是这份缓存（手势内没法等回传）。
+  /// 远端页面的选区文字缓存:⌘C 复制的是这份缓存(手势内没法等回传)
   let lastSelection = '';
-  /// ⌘C 走了「先请求再复制」的兜底路径时置 true，回传到达后交给页面处理。
+  /// ⌘C 走了"先请求再复制"的兜底路径时置 true,回传到达后交给页面处理
   let awaitingCopy = false;
-  /// compositionend 刚提交的那段文字，用来挡住浏览器随后可能补发的重复 input。
+  /// compositionend 刚提交的那段文字,用来挡住浏览器随后可能补发的重复 input
   const lastCommit = { text: '', at: 0 };
 
   // --- 诊断日志 ---
-  // 观众端在别的机器上，console 看不到；关键事件 POST 回 relay，写进同一份日志。
-  // 每秒最多 40 行，避免刷爆日志；超出直接丢。
+  // 观众端在别的机器上,console 看不到;关键事件 POST 回 relay,写进同一份日志
+  // 每秒最多 40 行,避免刷爆日志;超出直接丢
   let logWindowAt = 0;
   let logWindowCount = 0;
   function emitLog(msg) {
@@ -103,7 +103,7 @@ export function createSessionClient({
     status.style.display = text ? '' : 'none';
   }
 
-  // 短暂提示，用完把原来的状态文字还回去，别把连接状态抹掉。
+  // 短暂提示,用完把原来的状态文字还回去,别把连接状态抹掉
   let flashTimer = null;
   function flash(text) {
     if (typeof status === 'function') {
@@ -130,7 +130,7 @@ export function createSessionClient({
     return !!dc && dc.readyState === 'open';
   }
 
-  // 视频是 object-fit: contain，要把指针位置换算到视频内容区内。
+  // 视频是 object-fit: contain,要把指针位置换算到视频内容区内
   function normPoint(clientX, clientY) {
     const vw = video.videoWidth || 1;
     const vh = video.videoHeight || 1;
@@ -146,7 +146,7 @@ export function createSessionClient({
     return { x, y };
   }
 
-  /// 在视频外就 clamp 到最近的边：鼠标落在 letterbox 黑边上滚轮也能带动远端页面。
+  /// 在视频外就 clamp 到最近的边:鼠标落在 letterbox 黑边上滚轮也能带动远端页面
   function normPointClamped(clientX, clientY) {
     const vw = video.videoWidth || 1;
     const vh = video.videoHeight || 1;
@@ -173,7 +173,7 @@ export function createSessionClient({
     send({ type: 'pointer.click', x: p.x, y: p.y, button, count: 1 });
   }
 
-  // 指针抬起：远端的选区刚刚定下来（拖选结束，或点击改了插入点），刷新一次缓存。
+  // 指针抬起:远端的选区刚刚定下来(拖选结束,或点击改了插入点),刷新一次缓存
   function onPointerUp() {
     if (!streamReady()) return;
     send({ type: 'clipboard.copy' });
@@ -193,12 +193,12 @@ export function createSessionClient({
   let wheelSumX = 0;
   let wheelSumY = 0;
   let wheelTimer = 0;
-  // 诊断：每 500ms 汇总一次滚轮事件数、累计增量、发送缓冲，看看是不是在客户端排队。
+  // 诊断:每 500ms 汇总一次滚轮事件数,累计增量,发送缓冲,看看是不是在客户端排队
   let wheelCount = 0;
   let wheelLogTimer = 0;
-  // 滚轮挂在 document 上（不只是 <video>）：黑边也能滚。面板自己需要滚动时放行。
-  // trackpad 的 wheel 事件有 60–120Hz，逐个发会让 data channel 和 CDP 排队；
-  // 这里按 ~33ms（约视频帧率）合并成一条，累加增量。
+  // 滚轮挂在 document 上(不只是 <video>):黑边也能滚.面板自己需要滚动时放行
+  // trackpad 的 wheel 事件有 60–120Hz,逐个发会让 data channel 和 CDP 排队;
+  // 这里按 ~33ms(约视频帧率)合并成一条,累加增量
   let wheelPending = null;
   function flushWheelLog() {
     wheelLogTimer = 0;
@@ -214,7 +214,7 @@ export function createSessionClient({
     wheelTimer = 0;
     const w = wheelPending;
     if (!w) return;
-    // 发送缓冲积压时先不发：继续攒增量，等缓冲排空再一次性补上。
+    // 发送缓冲积压时先不发:继续攒增量,等缓冲排空再一次性补上
     const buffered = dc && typeof dc.bufferedAmount === 'number' ? dc.bufferedAmount : 0;
     if (buffered > 8192) {
       wheelTimer = setTimeout(flushWheel, 33);
@@ -245,38 +245,38 @@ export function createSessionClient({
   // --- 键盘 / IME / 粘贴 ---
 
   function onKeyDown(e) {
-    // 组合过程中（拼音还没上屏）的 Backspace / Enter / Esc 都是给输入法用的，
-    // 不能转发到远端：否则会删掉远端的字、或让远端表单提前提交。
+    // 组合过程中(拼音还没上屏)的 Backspace / Enter / Esc 都是给输入法用的,
+    // 不能转发到远端:否则会删掉远端的字,或让远端表单提前提交
     if (e.isComposing || composing) return;
 
-    // 页面自己要处理的键（比如首页浮层的 Esc）就不转发。
+    // 页面自己要处理的键(比如首页浮层的 Esc)就不转发
     if (skipKeys.has(e.key)) return;
 
-    // ⌘/Ctrl 组合：全选、复制、粘贴。macOS 看 metaKey，Windows 看 ctrlKey。
+    // ⌘/Ctrl 组合:全选,复制,粘贴.macOS 看 metaKey,Windows 看 ctrlKey
     const optLike = (e.metaKey || e.ctrlKey) && !e.altKey;
     if (optLike) {
       const k = e.key.length === 1 ? e.key.toLowerCase() : '';
       if (k === 'a') {
         e.preventDefault();  // 别让观众页自己全选
         send({ type: 'key', key: 'a', action: 'press', modifiers: modBits(e) });
-        // 全选生效后把缓存刷一遍，接着按 ⌘C 才能同步复制。
+        // 全选生效后把缓存刷一遍,接着按 ⌘C 才能同步复制
         setTimeout(() => send({ type: 'clipboard.copy' }), 150);
         return;
       }
       if (k === 'c') {
         e.preventDefault();
-        // 缓存里已经有远端选区 → 同步复制，不弹任何东西。
+        // 缓存里已经有远端选区 → 同步复制,不弹任何东西
         if (copyTextSync(lastSelection, ime)) {
           flash('Copied to clipboard');
           return;
         }
-        // 缓存是空的（或同步复制失败）→ 请 relay 取一次，回传后再交给页面。
+        // 缓存是空的(或同步复制失败)→ 请 relay 取一次,回传后再交给页面
         awaitingCopy = true;
         send({ type: 'clipboard.copy' });
         return;
       }
       if (k === 'v') {
-        // 不 preventDefault：让浏览器发起粘贴，走 paste 事件统一处理。
+        // 不 preventDefault:让浏览器发起粘贴,走 paste 事件统一处理
         return;
       }
     }
@@ -286,7 +286,7 @@ export function createSessionClient({
     send({ type: 'key', key: e.key, action: 'press', modifiers: modBits(e) });
   }
 
-  // ⌘V / Ctrl+V：浏览器把内容放进 textarea 前先截下来，按 text.insert 发给远端。
+  // ⌘V / Ctrl+V:浏览器把内容放进 textarea 前先截下来,按 text.insert 发给远端
   function onPaste(e) {
     const text = e.clipboardData ? e.clipboardData.getData('text') : '';
     e.preventDefault();
@@ -311,8 +311,8 @@ export function createSessionClient({
     const value = ime.value;
     if (!value) return;
     ime.value = '';
-    // compositionend 之后（Safari 尤其）浏览器可能再补一次 input，内容与刚提交的一致，
-    // 直接丢掉；给 150ms 窗口是为了不误伤紧接着的、真的相同的输入。
+    // compositionend 之后(Safari 尤其)浏览器可能再补一次 input,内容与刚提交的一致,
+    // 直接丢掉;给 150ms 窗口是为了不误伤紧接着的,真的相同的输入
     if (value === lastCommit.text && performance.now() - lastCommit.at < 150) return;
     send({ type: 'text.insert', text: value, commit: true });
   }
@@ -322,7 +322,7 @@ export function createSessionClient({
   let discTimer = 0;
   let retryTimer = 0;
 
-  /// 断线重连：旧 PeerConnection 已经 failed，不会自己恢复，只能整条重建。
+  /// 断线重连:旧 PeerConnection 已经 failed,不会自己恢复,只能整条重建
   function scheduleReconnect() {
     if (closed || retryTimer) return;
     retryTimer = setTimeout(async () => {
@@ -368,7 +368,7 @@ export function createSessionClient({
     channel.onopen = () => {
       emitLog('dc open');
       document.body.classList.add('controlling');
-      // 接管后让输入框拿到焦点，键盘和粘贴都落在它身上。
+      // 接管后让输入框拿到焦点,键盘和粘贴都落在它身上
       ime.focus({ preventScroll: true });
     };
     channel.onclose = () => {
@@ -383,7 +383,7 @@ export function createSessionClient({
           if (msg.ageMs != null && msg.ageMs > 1500) emitLog('host stale ageMs=' + msg.ageMs);
           if (onStats) onStats(msg);
         } else if (msg.type === 'clipboard.text') {
-          // 空字符串也要存：那是「远端现在没有选区」，用来清掉旧内容。
+          // 空字符串也要存:那是"远端现在没有选区",用来清掉旧内容
           lastSelection = msg.text || '';
           if (awaitingCopy) {
             awaitingCopy = false;
@@ -398,8 +398,8 @@ export function createSessionClient({
       video.srcObject = event.streams[0];
       setStatus('');
     };
-    // 只显示对用户有意义的状态：短暂抖动先不打扰，超过 2 秒才提示；
-    // failed 就整条重建，别让页面停在一个死连接上。
+    // 只显示对用户有意义的状态:短暂抖动先不打扰,超过 2 秒才提示;
+    // failed 就整条重建,别让页面停在一个死连接上
     conn.onconnectionstatechange = () => {
       if (pc !== conn) return;
       const st = conn.connectionState;
@@ -439,11 +439,11 @@ export function createSessionClient({
     return conn;
   }
 
-  // 诊断：视频卡顿（waiting/stalled）和恢复（playing）各记一条；每 3 秒记一次播放统计。
+  // 诊断:视频卡顿(waiting/stalled)和恢复(playing)各记一条;每 3 秒记一次播放统计
   function onVideoEvent(e) {
     emitLog('video ' + e.type + ' t=' + (video.currentTime || 0).toFixed(2));
   }
-  // 诊断：WebRTC 接收统计，判断远端链路是不是瓶颈（码率、丢包、RTT、解码帧数）。
+  // 诊断:WebRTC 接收统计,判断远端链路是不是瓶颈(码率,丢包,RTT,解码帧数)
   let lastRtc = { bytes: 0, at: 0, lost: 0 };
   async function logRtcStats() {
     const conn = pc;

@@ -25,12 +25,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         statusItem.menu = menu
     }
 
-    /// 采集会话是按需起来的（观众点卡片），起来了就把菜单里的列表换掉。
+    /// 采集会话是按需起来的(观众点卡片),起来了就把菜单里的列表换掉
     func setRunners(_ list: [SessionRunner]) {
         runners = list
     }
 
-    /// 点 Dock 图标时把状态栏菜单弹出来（没有其它窗口可显时用这个给反馈）。
+    /// 点 Dock 图标时把状态栏菜单弹出来(没有其它窗口可显时用这个给反馈)
     func showFromStatusItem() {
         statusItem.button?.performClick(nil)
     }
@@ -48,7 +48,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(grant)
         }
 
-        // 从另一台机器打开时用这个地址；点击复制。
+        // 从另一台机器打开时用这个地址;点击复制
         let base = AppAddress.viewerBase(listen: config.listen)
         let address = NSMenuItem(title: "Address: \(base.absoluteString)", action: #selector(copyAddress), keyEquivalent: "")
         address.target = self
@@ -101,7 +101,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         copy.tag = index
         menu.addItem(copy)
 
-        // 档位子菜单：Quality ▸ Sharp / Smooth，当前档打勾
+        // 档位子菜单:Quality ▸ Sharp / Smooth,当前档打勾
         let quality = NSMenuItem(title: "Quality", action: nil, keyEquivalent: "")
         let qualityMenu = NSMenu()
         for profile in CaptureProfile.allCases {
@@ -149,7 +149,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         runners.forEach { $0.restart() }
     }
 
-    /// 切采集档位：重启该会话的采集，并把档位写回 config.json。
+    /// 切采集档位:重启该会话的采集,并把档位写回 config.json
     @objc private func setQuality(_ sender: NSMenuItem) {
         guard sender.tag < runners.count,
               let raw = sender.representedObject as? String else { return }

@@ -16,9 +16,9 @@ const imeEl = ref(null);
 const statusEl = ref(null);
 const client = shallowRef(null);
 
-/// 面板跟随视频实际比例：高先吃满 86vh（上限 768），宽度按视频宽高比反推；
-/// 宽度顶到 92vw（上限 1366）时反过来压高度。这样画面 1:1，不留黑边。
-/// 首帧元数据到之前先按采集的默认比例摆好，否则打开后会缩一下。
+/// 面板跟随视频实际比例:高先吃满 86vh(上限 768),宽度按视频宽高比反推;
+/// 宽度顶到 92vw(上限 1366)时反过来压高度.这样画面 1:1,不留黑边
+/// 首帧元数据到之前先按采集的默认比例摆好,否则打开后会缩一下
 const DEFAULT_ASPECT = 1168 / 768;
 
 function fitPanel() {
@@ -31,7 +31,7 @@ function fitPanel() {
   const aspect = v && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : DEFAULT_ASPECT;
   const maxW = Math.min(window.innerWidth * 0.92, 1366);
   const maxH = Math.min(window.innerHeight * 0.86, 768);
-  // 标题栏 + 边框占掉的高度（与面板宽度无关，取一次即可）
+  // 标题栏 + 边框占掉的高度(与面板宽度无关,取一次即可)
   const chromeH = Math.max(0, panel.offsetHeight - (bodyEl.value?.offsetHeight || 0));
   let bodyH = Math.max(120, maxH - chromeH);
   let bodyW = bodyH * aspect;
@@ -51,7 +51,7 @@ function setStatus(text) {
   statusEl.value.hidden = !text;
 }
 
-/// 浮层里的「复制远端选区」：能写就写，写不了给一句提示（没有统计/剪贴板浮层可用）。
+/// 浮层里的"复制远端选区":能写就写,写不了给一句提示(没有统计/剪贴板浮层可用)
 async function copyFromHost(text) {
   const say = (msg) => {
     setStatus(msg);
@@ -83,7 +83,7 @@ onMounted(() => {
   const v = videoEl.value;
   if (v) {
     v.addEventListener('loadedmetadata', fitPanel);
-    // 采集分辨率中途变了（源窗口被改）时 videoWidth 会变，重算一次
+    // 采集分辨率中途变了(源窗口被改)时 videoWidth 会变,重算一次
     v.addEventListener('resize', fitPanel);
   }
   window.addEventListener('resize', fitPanel);
@@ -94,14 +94,14 @@ onMounted(() => {
     video: videoEl.value,
     ime: imeEl.value,
     status: (text) => setStatus(text),
-    // 首页浮层没有统计面板，统计消息直接丢掉。
+    // 首页浮层没有统计面板,统计消息直接丢掉
     onStats: null,
     onClipboard: (text) => copyFromHost(text),
     skipKeys: new Set(['Escape']), // Esc 留给浮层自己关
     panelsSelector: '',
   });
-  // 直接显示：打开动画交给视图过渡（App.vue 里的 startViewTransition），
-  // 不在 rAF 里再翻一次，否则快照截到的是透明面板。
+  // 直接显示:打开动画交给视图过渡(App.vue 里的 startViewTransition),
+  // 不在 rAF 里再翻一次,否则快照截到的是透明面板
   visible.value = true;
 });
 

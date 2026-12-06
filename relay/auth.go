@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// auth 按 ADR-0001 的两种身份来源做访问控制。
-//   none       不做校验，只用于本机开发
-//   whois      用来源 IP 反查 tailnet 身份，与 session.owner 比对
-//   capability 一次性 token 换设备 cookie，之后按 cookie 放行
+// auth 按 ADR-0001 的两种身份来源做访问控制
+//   none       不做校验,只用于本机开发
+//   whois      用来源 IP 反查 tailnet 身份,与 session.owner 比对
+//   capability 一次性 token 换设备 cookie,之后按 cookie 放行
 type auth struct {
 	mode  string
 	whois *whoisCache

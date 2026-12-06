@@ -1,11 +1,11 @@
 import Darwin
 import Foundation
 
-/// 绑定地址 → 观众端能用的地址。
+/// 绑定地址 → 观众端能用的地址
 ///
-/// 绑到通配地址（0.0.0.0）时，relay 对所有网卡都监听，但 `http://0.0.0.0:8787/`
-/// 是没法交给浏览器的。这里换成这台机器主网卡的 IPv4；找不到再用 Bonjour 名，
-/// 最后退 localhost，保证菜单里永远有一个能点的地址。
+/// 绑到通配地址(0.0.0.0)时,relay 对所有网卡都监听,但 `http://0.0.0.0:8787/`
+/// 是没法交给浏览器的.这里换成这台机器主网卡的 IPv4;找不到再用 Bonjour 名,
+/// 最后退 localhost,保证菜单里永远有一个能点的地址
 enum AppAddress {
     static func viewerBase(listen: String) -> URL {
         let bindHost = host(of: listen)
@@ -32,7 +32,7 @@ enum AppAddress {
         return String(listen[listen.index(after: i)...])
     }
 
-    /// 主网卡 IPv4：优先 en*，跳过 utun/awdl 这类虚拟接口和 169.254 链路本地地址。
+    /// 主网卡 IPv4:优先 en*,跳过 utun/awdl 这类虚拟接口和 169.254 链路本地地址
     static func primaryIPv4() -> String? {
         var addrs: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&addrs) == 0, let first = addrs else { return nil }
@@ -60,7 +60,7 @@ enum AppAddress {
         return fallback
     }
 
-    /// Bonjour 名（如 "abc-Mac-mini.local"）：局域网内的 Mac/iOS 默认都能解析。
+    /// Bonjour 名(如 "abc-Mac-mini.local"):局域网内的 Mac/iOS 默认都能解析
     static func bonjourName() -> String? {
         let name = ProcessInfo.processInfo.hostName
         return name.isEmpty ? nil : name

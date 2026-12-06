@@ -18,7 +18,7 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
-// session 是一路投屏：一个采集连接 + 一个目标实例（CDP）+ 若干观众。
+// session 是一路投屏:一个采集连接 + 一个目标实例(CDP)+ 若干观众
 type session struct {
 	id      string
 	account string
@@ -41,7 +41,7 @@ type session struct {
 	titleMu   sync.Mutex
 	pageTitle string
 
-	// 预览截图缓存：3 秒内复用；prevMu 同时用来串行化并发截图请求。
+	// 预览截图缓存:3 秒内复用;prevMu 同时用来串行化并发截图请求
 	prevMu   sync.Mutex
 	prevJPEG []byte
 	prevAt   time.Time
@@ -59,13 +59,13 @@ type session struct {
 	cropTop atomic.Int32
 	metrics atomic.Pointer[pageMetrics]
 
-	// 自适应码率：按观众端 RTCP 报告的丢包调整，下发给采集端。
+	// 自适应码率:按观众端 RTCP 报告的丢包调整,下发给采集端
 	maxBitrate atomic.Int64
 	curBitrate atomic.Int64
 	lastAdapt  atomic.Int64
 
-	// 滚轮泵：data channel 的回调是串行的，每次滚轮都同步等 CDP 往返会把后面的输入堵住。
-	// 这里只把增量累加起来再踢一下泵，泵保证同一时刻只有一个 CDP 调用在途。
+	// 滚轮泵:data channel 的回调是串行的,每次滚轮都同步等 CDP 往返会把后面的输入堵住
+	// 这里只把增量累加起来再踢一下泵,泵保证同一时刻只有一个 CDP 调用在途
 	wheelMu   sync.Mutex
 	wheelDX   float64
 	wheelDY   float64
@@ -103,7 +103,7 @@ func (s *session) startCDP() {
 	})
 }
 
-// ensureCDP 维持一条 CDP 连接；断了就每 3 秒重试一次。
+// ensureCDP 维持一条 CDP 连接;断了就每 3 秒重试一次
 func (s *session) ensureCDP() {
 	if s.cdpURL == "" {
 		return
@@ -131,15 +131,15 @@ func (s *session) setPageTitle(t string) {
 	s.titleMu.Unlock()
 }
 
-// title 返回当前页面标题，供 /sessions 展示。
+// title 返回当前页面标题,供 /sessions 展示
 func (s *session) title() string {
 	s.titleMu.Lock()
 	defer s.titleMu.Unlock()
 	return s.pageTitle
 }
 
-// refreshTitle 每 5 秒用 CDP 读一次 document.title：
-// dialCDP 拿到的 target.Title 只在连接那一刻是新的，页面导航后它不会变。
+// refreshTitle 每 5 秒用 CDP 读一次 document.title:
+// dialCDP 拿到的 target.Title 只在连接那一刻是新的,页面导航后它不会变
 func (s *session) refreshTitle() {
 	for {
 		c := s.cdp.Load()
@@ -170,8 +170,8 @@ func pageTitle(c *cdpClient) (string, error) {
 	return res.Result.Value, nil
 }
 
-// preview 返回会话页面的 JPEG 截图（只截视口）。
-// 3 秒内复用缓存；prevMu 在截图期间是持着的，所以并发请求会串行等同一个结果。
+// preview 返回会话页面的 JPEG 截图(只截视口)
+// 3 秒内复用缓存;prevMu 在截图期间是持着的,所以并发请求会串行等同一个结果
 func (s *session) preview() ([]byte, error) {
 	s.prevMu.Lock()
 	defer s.prevMu.Unlock()
@@ -225,14 +225,14 @@ func (s *session) broadcast(hdr frameHeader, payload []byte) {
 		if hdr.Key {
 			v.needKey.Store(false)
 		}
-		// 新观众从关键帧开始，否则会一直解不出画面。
+		// 新观众从关键帧开始,否则会一直解不出画面
 		if v.needKey.Load() {
 			continue
 		}
 		start := time.Now()
 		err := v.track.WriteSample(media.Sample{Data: payload, Duration: 33 * time.Millisecond})
 		if d := time.Since(start); d > 100*time.Millisecond {
-			// 观众端慢/链路拥塞时，这里会等网络发送；记一条便于对照画面卡顿。
+			// 观众端慢/链路拥塞时,这里会等网络发送;记一条便于对照画面卡顿
 			log.Printf("[%s] 写观众端耗时 %dms", s.id, d.Milliseconds())
 		}
 		if err != nil {
@@ -243,7 +243,7 @@ func (s *session) broadcast(hdr frameHeader, payload []byte) {
 	}
 }
 
-// refreshMetrics 定期取页面尺寸，算出视频顶部那一段浏览器 chrome 的高度。
+// refreshMetrics 定期取页面尺寸,算出视频顶部那一段浏览器 chrome 的高度
 func (s *session) refreshMetrics() {
 	for {
 		c := s.cdp.Load()
@@ -312,7 +312,7 @@ func (s *session) snapshot() map[string]any {
 
 // --- 输入 ---
 
-// 与 protocol/schema/input.schema.json 对应。
+// 与 protocol/schema/input.schema.json 对应
 type inputEvent struct {
 	V      int     `json:"v"`
 	Seq    int64   `json:"seq"`
@@ -326,14 +326,14 @@ type inputEvent struct {
 	Count  int     `json:"count"`
 	Key    string  `json:"key"`
 	Action string  `json:"action"`
-	// CDP 修饰键位掩码：Alt=1、Ctrl=2、Meta=4、Shift=8。
+	// CDP 修饰键位掩码:Alt=1,Ctrl=2,Meta=4,Shift=8
 	Modifiers int    `json:"modifiers"`
 	Text      string `json:"text"`
 	Commit    *bool  `json:"commit"`
 }
 
-// queueWheel 只记录增量并踢一下泵，不在 data channel 回调里等 CDP 往返。
-// 增量封顶：快速滚动时不在队列里攒出一大段「迟到」的滚动，松手后最多补两屏。
+// queueWheel 只记录增量并踢一下泵,不在 data channel 回调里等 CDP 往返
+// 增量封顶:快速滚动时不在队列里攒出一大段"迟到"的滚动,松手后最多补两屏
 func (s *session) queueWheel(ev inputEvent) {
 	const maxPending = 2000
 	s.wheelMu.Lock()
@@ -354,8 +354,8 @@ func (s *session) queueWheel(ev inputEvent) {
 	}
 }
 
-// wheelPump 消费累积的滚轮增量：同一时刻只有一个 CDP 调用在途，
-// 期间到达的事件会合并进下一次派发，不会在输入通道里排队。
+// wheelPump 消费累积的滚轮增量:同一时刻只有一个 CDP 调用在途,
+// 期间到达的事件会合并进下一次派发,不会在输入通道里排队
 func (s *session) wheelPump() {
 	for range s.wheelKick {
 		s.wheelMu.Lock()
@@ -383,15 +383,15 @@ func (s *session) wheelPump() {
 			"type": "mouseWheel", "x": cx, "y": cy,
 			"deltaX": clampWheel(dx), "deltaY": clampWheel(dy),
 		}, time.Second)
-		// 派发超过 150ms 说明目标页主线程忙，记一条，便于判断卡顿在输入还是视频。
+		// 派发超过 150ms 说明目标页主线程忙,记一条,便于判断卡顿在输入还是视频
 		if d := time.Since(start); d > 150*time.Millisecond {
 			log.Printf("[%s] 滚轮派发耗时 %dms（dx=%.0f dy=%.0f）", s.id, d.Milliseconds(), dx, dy)
 		}
 	}
 }
 
-// clampWheel 把滚轮增量钳到 [-1000, 1000]。NaN / ±Inf 一律当 0。
-// JSON 里的 null 解成 float64 的零值，也不会进 IsNaN 分支，两端都安全。
+// clampWheel 把滚轮增量钳到 [-1000, 1000].NaN / ±Inf 一律当 0
+// JSON 里的 null 解成 float64 的零值,也不会进 IsNaN 分支,两端都安全
 func clampWheel(v float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
@@ -399,7 +399,7 @@ func clampWheel(v float64) float64 {
 	return math.Max(-1000, math.Min(1000, v))
 }
 
-// keyInfo 是一个键的 CDP 描述。
+// keyInfo 是一个键的 CDP 描述
 type keyInfo struct {
 	code string
 	vk   int
@@ -422,8 +422,8 @@ var keyTable = map[string]keyInfo{
 	"PageDown":   {"PageDown", 34, ""},
 }
 
-// deriveKey 处理单个字母 / 数字：a-z → KeyA/65…，0-9 → Digit0/48…
-// 快捷键（⌘A 之类）只要 key + code + vk，不带 text，否则会把字符插进页面。
+// deriveKey 处理单个字母 / 数字:a-z → KeyA/65…,0-9 → Digit0/48…
+// 快捷键(⌘A 之类)只要 key + code + vk,不带 text,否则会把字符插进页面
 func deriveKey(k string) (keyInfo, bool) {
 	if len(k) != 1 {
 		return keyInfo{}, false
@@ -500,7 +500,7 @@ func (s *session) handleInput(raw []byte, v *viewer) {
 		s.queueWheel(ev)
 
 	case "text.insert":
-		// 组合输入未确认时不发，避免把拼音写进网页。
+		// 组合输入未确认时不发,避免把拼音写进网页
 		if ev.Commit != nil && !*ev.Commit {
 			return
 		}
@@ -534,8 +534,8 @@ func (s *session) handleInput(raw []byte, v *viewer) {
 		if info.text != "" {
 			params["text"] = info.text
 		}
-		// ⌘A / Ctrl+A：Chrome 的 CDP 只发 keyDown + modifiers 不会真的全选，
-		// 必须在同一次调用里带上 editing command。
+		// ⌘A / Ctrl+A:Chrome 的 CDP 只发 keyDown + modifiers 不会真的全选,
+		// 必须在同一次调用里带上 editing command
 		if info.code == "KeyA" && mods&(2|4) != 0 {
 			params["commands"] = []string{"selectAll"}
 		}
@@ -549,7 +549,7 @@ func (s *session) handleInput(raw []byte, v *viewer) {
 		}
 
 	case "clipboard.copy":
-		// 取远端页面当前选区，只回给发起请求的这个观众。
+		// 取远端页面当前选区,只回给发起请求的这个观众
 		text, err := selectionText(c)
 		if err != nil {
 			log.Printf("[%s] 取选区失败: %v", s.id, err)
@@ -559,10 +559,10 @@ func (s *session) handleInput(raw []byte, v *viewer) {
 	}
 }
 
-// selectionText 取远端页面当前选区的文字。
+// selectionText 取远端页面当前选区的文字
 //
-// <input>/<textarea> 里选中文字时 window.getSelection() 是空的（表单控件的选区在 shadow 里），
-// 所以补一条表单分支；两处都没有就返回空串。
+// <input>/<textarea> 里选中文字时 window.getSelection() 是空的(表单控件的选区在 shadow 里),
+// 所以补一条表单分支;两处都没有就返回空串
 func selectionText(c *cdpClient) (string, error) {
 	const expr = `(() => {
 		const sel = window.getSelection ? window.getSelection().toString() : '';
@@ -596,7 +596,7 @@ func selectionText(c *cdpClient) (string, error) {
 	return text, nil
 }
 
-// sendToViewer 只回给一个观众。统计那条走广播，剪贴板回传不能复用。
+// sendToViewer 只回给一个观众.统计那条走广播,剪贴板回传不能复用
 func sendToViewer(v *viewer, msg map[string]any) {
 	if v == nil || v.dc == nil || v.dc.ReadyState() != webrtc.DataChannelStateOpen {
 		return
@@ -665,7 +665,7 @@ func (s *session) applyStats(raw []byte) {
 	s.broadcastStats()
 }
 
-// broadcastStats 把采集、输入和会话状态合成一条消息发给观众端。
+// broadcastStats 把采集,输入和会话状态合成一条消息发给观众端
 func (s *session) broadcastStats() {
 	s.mu.Lock()
 	vs := make([]*viewer, 0, len(s.viewers))
@@ -738,9 +738,9 @@ func (s *session) recordClick(text string) {
 	s.statsMu.Unlock()
 }
 
-// toCSS 把归一化坐标换成页面 CSS 坐标。
-// 采集端已经把画面裁到页面内容区，所以直接乘视口尺寸；
-// 不用采集像素或 devicePixelRatio：输出可能被缩放过，那个比例不可靠。
+// toCSS 把归一化坐标换成页面 CSS 坐标
+// 采集端已经把画面裁到页面内容区,所以直接乘视口尺寸;
+// 不用采集像素或 devicePixelRatio:输出可能被缩放过,那个比例不可靠
 func (s *session) toCSS(nx, ny float64, m pageMetrics) (float64, float64, bool) {
 	if m.CSSWidth <= 0 || m.CSSHeight <= 0 {
 		return 0, 0, false
@@ -748,7 +748,7 @@ func (s *session) toCSS(nx, ny float64, m pageMetrics) (float64, float64, bool) 
 	return nx * m.CSSWidth, ny * m.CSSHeight, true
 }
 
-// --- 设备凭证（capability 模式） ---
+// --- 设备凭证(capability 模式) ---
 
 func (s *session) hasDevice(r *http.Request) bool {
 	cookie, err := r.Cookie("egolite_" + s.id)
@@ -761,7 +761,7 @@ func (s *session) hasDevice(r *http.Request) bool {
 	return ok
 }
 
-// consumeToken 校验一次性 token，成功则发放设备凭证并写 cookie。
+// consumeToken 校验一次性 token,成功则发放设备凭证并写 cookie
 func (s *session) consumeToken(w http.ResponseWriter, token string) bool {
 	if token == "" || s.token == "" || token != s.token {
 		return false
@@ -791,7 +791,7 @@ func (s *session) deviceCount() int {
 	return len(s.devices)
 }
 
-// sendControl 往采集端写一条控制帧（force-key / set-bitrate）。
+// sendControl 往采集端写一条控制帧(force-key / set-bitrate)
 func (s *session) sendControl(payload map[string]any) {
 	s.captureMu.Lock()
 	defer s.captureMu.Unlock()
@@ -811,13 +811,13 @@ func (s *session) sendControl(payload map[string]any) {
 	}
 }
 
-// requestKeyframe 让采集端立刻出一个关键帧，新观众不用等 GOP。
+// requestKeyframe 让采集端立刻出一个关键帧,新观众不用等 GOP
 func (s *session) requestKeyframe() {
 	s.sendControl(map[string]any{"v": 0, "kind": "force-key"})
 }
 
-// adaptBitrate 根据观众端报告的丢包率调整编码码率。
-// lost 是 0–1 的比例；同一会话最多每秒调一次，变化不到 15% 不下发。
+// adaptBitrate 根据观众端报告的丢包率调整编码码率
+// lost 是 0–1 的比例;同一会话最多每秒调一次,变化不到 15% 不下发
 func (s *session) adaptBitrate(lost float64) {
 	max := s.maxBitrate.Load()
 	if max <= 0 {
@@ -838,7 +838,7 @@ func (s *session) adaptBitrate(lost float64) {
 	target := cur
 	switch {
 	case lost >= 0.20:
-		// 链路已经明显撑不住：直接砍半，别一秒 20% 慢慢探。
+		// 链路已经明显撑不住:直接砍半,别一秒 20% 慢慢探
 		target = cur / 2
 	case lost >= 0.05:
 		target = cur * 7 / 10

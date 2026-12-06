@@ -14,10 +14,10 @@ import (
 	"time"
 )
 
-// Space 目录：ego 的一个 Space = 一个浏览器窗口。
+// Space 目录:ego 的一个 Space = 一个浏览器窗口
 //
-// 窗口里的 tab 是独立的 page target，直连 target 的 ws 才能问 document.visibilityState
-// 和截图（Target.attachToTarget 的扁平会话里 Runtime 不可用）。
+// 窗口里的 tab 是独立的 page target,直连 target 的 ws 才能问 document.visibilityState
+// 和截图(Target.attachToTarget 的扁平会话里 Runtime 不可用)
 
 type spaceBounds struct {
 	Left   float64 `json:"left"`
@@ -37,10 +37,10 @@ type spaceCard struct {
 	Bounds   spaceBounds `json:"-"`
 }
 
-// watchRequest 是观众端点「开始投送」时写进 ~/EgoliteCast/watch.json 的请求。
+// watchRequest 是观众端点"开始投送"时写进 ~/EgoliteCast/watch.json 的请求
 type watchRequest struct {
-	// RequestID 每次请求都不同：App 用它判断「这是一条新请求」，
-	// 否则同一个 Space 连点两次会被当成重复文件忽略掉。
+	// RequestID 每次请求都不同:App 用它判断"这是一条新请求",
+	// 否则同一个 Space 连点两次会被当成重复文件忽略掉
 	RequestID int64       `json:"requestId"`
 	SpaceID   string      `json:"spaceId"`
 	WindowID  int         `json:"windowId"`
@@ -53,7 +53,7 @@ type watchRequest struct {
 
 // --- CDP 基础信息 ---
 
-// normalizeCDPBase 把 ws://host/devtools/page/xxx 或 http://host/ 统一成 http://host。
+// normalizeCDPBase 把 ws://host/devtools/page/xxx 或 http://host/ 统一成 http://host
 func normalizeCDPBase(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -74,7 +74,7 @@ func normalizeCDPBase(raw string) string {
 	return strings.TrimSuffix(raw, "/")
 }
 
-// cdpBaseOverride 由 -cdp-base 传入：Space 枚举不依赖会话表，配置里没有会话时也能用。
+// cdpBaseOverride 由 -cdp-base 传入:Space 枚举不依赖会话表,配置里没有会话时也能用
 var cdpBaseOverride string
 
 func cdpHTTPBase(reg *registry) string {
@@ -86,7 +86,7 @@ func cdpHTTPBase(reg *registry) string {
 			return b
 		}
 	}
-	// 兜底：ego lite 的默认调试端口。
+	// 兜底:ego lite 的默认调试端口
 	return "http://127.0.0.1:9333"
 }
 
@@ -137,7 +137,7 @@ func fetchBrowserWS(base string) (string, error) {
 	return v.WS, nil
 }
 
-// evalString 直连一个 target 的 ws 跑 Runtime.evaluate，返回 JSON 字符串结果。
+// evalString 直连一个 target 的 ws 跑 Runtime.evaluate,返回 JSON 字符串结果
 func evalString(wsURL, expr string) (string, error) {
 	c, err := dialWS(wsURL)
 	if err != nil {
@@ -183,8 +183,8 @@ func probeTab(wsURL string) (tabProbe, error) {
 
 // --- 目录构建 ---
 
-// isRelayPage 判断这个 target 是不是 relay 自己的观看端页面（首页或 /s/<id>），
-// 那种窗口不该出现在 Space 列表里，否则卡片预览就是首页自己，套娃。
+// isRelayPage 判断这个 target 是不是 relay 自己的观看端页面(首页或 /s/<id>),
+// 那种窗口不该出现在 Space 列表里,否则卡片预览就是首页自己,套娃
 func isRelayPage(rawURL string) bool {
 	if relayPort == 0 {
 		return false
@@ -209,7 +209,7 @@ func isRelayPage(rawURL string) bool {
 	return port == fmt.Sprint(relayPort)
 }
 
-// buildSpaces 枚举所有窗口，每个窗口挑一个活动 tab。
+// buildSpaces 枚举所有窗口,每个窗口挑一个活动 tab
 func buildSpaces(reg *registry) ([]spaceCard, error) {
 	base := cdpHTTPBase(reg)
 	if base == "" {
@@ -333,7 +333,7 @@ func buildSpaces(reg *registry) ([]spaceCard, error) {
 	return cards, nil
 }
 
-// --- 目录缓存（2 秒）---
+// --- 目录缓存(2 秒)---
 
 var spacesCache struct {
 	mu    sync.Mutex
@@ -356,7 +356,7 @@ func spacesFor(reg *registry, fresh bool) ([]spaceCard, error) {
 	return cards, nil
 }
 
-// errNoSpace 用来让调用方区分「没有这个 Space」和其它失败。
+// errNoSpace 用来让调用方区分"没有这个 Space"和其它失败
 var errNoSpace = errors.New("no such space")
 
 func findSpace(reg *registry, id string) (spaceCard, error) {
@@ -372,7 +372,7 @@ func findSpace(reg *registry, id string) (spaceCard, error) {
 	return spaceCard{}, errNoSpace
 }
 
-// --- 预览截图（5 秒缓存，同一 Space 串行）---
+// --- 预览截图(5 秒缓存,同一 Space 串行)---
 
 type previewEntry struct {
 	mu   sync.Mutex
@@ -382,9 +382,9 @@ type previewEntry struct {
 
 var spacePreviews sync.Map // spaceID -> *previewEntry
 
-// spacePreview 直连活动 tab 截图。只截视口，不传 captureBeyondViewport。
-// 卡片缩略图实际显示约 364 CSS px 宽（@2x 也就 ~728px），整屏 2x 原图（2376px）
-// 传过去是浪费：按视口裁一块并缩到 previewMaxWidth 宽。
+// spacePreview 直连活动 tab 截图.只截视口,不传 captureBeyondViewport
+// 卡片缩略图实际显示约 364 CSS px 宽(@2x 也就 ~728px),整屏 2x 原图(2376px)
+// 传过去是浪费:按视口裁一块并缩到 previewMaxWidth 宽
 const previewMaxWidth = 768
 
 type previewViewport struct {
@@ -414,8 +414,8 @@ func previewViewportOf(c *cdpClient) (previewViewport, error) {
 	return v, nil
 }
 
-// previewParams 生成缩略图截图参数：按当前视口裁切并缩到 previewMaxWidth 宽。
-// 取不到视口信息时退回整屏截图，不影响可用性。
+// previewParams 生成缩略图截图参数:按当前视口裁切并缩到 previewMaxWidth 宽
+// 取不到视口信息时退回整屏截图,不影响可用性
 func previewParams(c *cdpClient) map[string]any {
 	params := map[string]any{"format": "jpeg", "quality": 70}
 	vp, err := previewViewportOf(c)
@@ -432,7 +432,7 @@ func previewParams(c *cdpClient) map[string]any {
 	return params
 }
 
-// capturePreview 直连一个 Space 的活动 tab 截一张缩略图。
+// capturePreview 直连一个 Space 的活动 tab 截一张缩略图
 func capturePreview(card spaceCard) ([]byte, error) {
 	c, err := dialWS(card.WS)
 	if err != nil {
@@ -481,7 +481,7 @@ func spacePreview(reg *registry, id string) ([]byte, error) {
 	return jpeg, nil
 }
 
-// --- 起采集：写 watch.json 并等会话出现 ---
+// --- 起采集:写 watch.json 并等会话出现 ---
 
 func stateDir(socketPath string) string { return filepath.Dir(socketPath) }
 
@@ -490,7 +490,7 @@ func watchPaths(socketPath string) (req string, errFile string) {
 	return filepath.Join(dir, "watch.json"), filepath.Join(dir, "watch-error.json")
 }
 
-// writeJSONAtomic 先写 .tmp 再 rename，避免 App 读到半截文件。
+// writeJSONAtomic 先写 .tmp 再 rename,避免 App 读到半截文件
 func writeJSONAtomic(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -506,13 +506,13 @@ func writeJSONAtomic(path string, v any) error {
 	return os.Rename(tmp, path)
 }
 
-// writeWatchRequest 把「开始投送」请求写到 watch.json。
+// writeWatchRequest 把"开始投送"请求写到 watch.json
 func writeWatchRequest(socketPath string, req watchRequest) error {
 	path, _ := watchPaths(socketPath)
 	return writeJSONAtomic(path, req)
 }
 
-// unwatchRequest 是「停止投送」请求。requestId 每次不同，App 靠它判断是不是新请求。
+// unwatchRequest 是"停止投送"请求.requestId 每次不同,App 靠它判断是不是新请求
 type unwatchRequest struct {
 	RequestID int64  `json:"requestId"`
 	SpaceID   string `json:"spaceId"`
@@ -522,7 +522,7 @@ func unwatchPath(socketPath string) string {
 	return filepath.Join(stateDir(socketPath), "unwatch.json")
 }
 
-// writeUnwatchRequest 让 App 停掉某个 Space 的采集。
+// writeUnwatchRequest 让 App 停掉某个 Space 的采集
 func writeUnwatchRequest(socketPath, spaceID string) error {
 	req := unwatchRequest{RequestID: time.Now().UnixNano(), SpaceID: spaceID}
 	return writeJSONAtomic(unwatchPath(socketPath), req)
@@ -549,7 +549,7 @@ func readWatchFailure(socketPath, spaceID string) string {
 	return f.Error
 }
 
-// startWatch 激活目标窗口 → 确认它在屏 → 写请求 → 等 App 把会话注册上来。
+// startWatch 激活目标窗口 → 确认它在屏 → 写请求 → 等 App 把会话注册上来
 func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 	card, err := findSpace(reg, id)
 	if err != nil {
@@ -563,10 +563,10 @@ func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 			bc.close()
 		}
 	}
-	// 2) 顺手问一次标题/URL（激活成功时这里的值最准）。
-	//    能不能真的采，由 App 侧决定：它会 activate ego lite，再用在屏窗口校验，
-	//    失败时写 watch-error.json 带一句话过来。这里不拿 visibilityState 当硬门槛：
-	//    hidden 既可能是「在别的 Space」，也可能只是「ego 在后台」。
+	// 2) 顺手问一次标题/URL(激活成功时这里的值最准)
+	//    能不能真的采,由 App 侧决定:它会 activate ego lite,再用在屏窗口校验,
+	//    失败时写 watch-error.json 带一句话过来.这里不拿 visibilityState 当硬门槛:
+	//    hidden 既可能是"在别的 Space",也可能只是"ego 在后台"
 	if p, err := probeTab(card.WS); err == nil {
 		if p.Title != "" {
 			card.Title = p.Title
@@ -576,7 +576,7 @@ func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 		}
 	}
 
-	// 3) 写请求，让 App 起采集
+	// 3) 写请求,让 App 起采集
 	req := watchRequest{
 		RequestID: time.Now().UnixNano(),
 		SpaceID:   card.ID,
@@ -587,7 +587,7 @@ func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 		WS:        card.WS,
 		Bounds:    card.Bounds,
 	}
-	// 清掉上一次的失败记录，避免误判
+	// 清掉上一次的失败记录,避免误判
 	if _, errFile := watchPaths(socketPath); errFile != "" {
 		_ = os.Remove(errFile)
 	}
@@ -595,7 +595,7 @@ func startWatch(reg *registry, socketPath, id string) (string, int, error) {
 		return "", http.StatusInternalServerError, fmt.Errorf("写 watch.json 失败: %w", err)
 	}
 
-	// 4) 等 App 把会话注册上来（配置热加载 1 秒一次，这里给 6 秒）
+	// 4) 等 App 把会话注册上来(配置热加载 1 秒一次,这里给 6 秒)
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		if reg.get(id) != nil {

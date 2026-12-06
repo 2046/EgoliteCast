@@ -10,11 +10,11 @@ const props = defineProps({
 defineEmits(['open']);
 
 const title = computed(() => props.space.title || props.space.url || props.space.id);
-// 静态预览：只在首次渲染时请求一次，之后不再刷新。
+// 静态预览:只在首次渲染时请求一次,之后不再刷新
 const previewSrc = computed(() => '/preview/' + encodeURIComponent(props.space.id));
 const status = computed(() => props.error || (props.starting ? 'Starting…' : ''));
 
-/// 缩略图状态：加载完成才淡入，失败退回占位文字（不留破图）。
+/// 缩略图状态:加载完成才淡入,失败退回占位文字(不留破图)
 const ready = ref(false);
 const failed = ref(false);
 watch(previewSrc, () => {

@@ -32,7 +32,7 @@ struct Summary: Encodable {
 struct CastKitCLI {
     static func main() async {
         // 命令行工具直接调 ScreenCaptureKit 会因为 WindowServer 连接未初始化而崩在
-        // CGS_REQUIRE_INIT，先建 NSApplication 把这条连接建起来。
+        // CGS_REQUIRE_INIT,先建 NSApplication 把这条连接建起来
         _ = NSApplication.shared
         do {
             let options = try Options.parse(CommandLine.arguments)

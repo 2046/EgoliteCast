@@ -1,6 +1,6 @@
 import Foundation
 
-/// 把 relay 作为子进程管起来。app 退出时一起收掉。
+/// 把 relay 作为子进程管起来.app 退出时一起收掉
 final class RelaySupervisor {
     private let config: AppConfig
     private let binary: URL
@@ -25,7 +25,7 @@ final class RelaySupervisor {
             ?? base.appendingPathComponent("viewer")
     }
 
-    /// 首页 Space 列表要枚举 ego 的窗口，relay 需要知道 CDP 地址。
+    /// 首页 Space 列表要枚举 ego 的窗口,relay 需要知道 CDP 地址
     private var cdpBase: String {
         if let cdp = config.sessions.compactMap({ $0.cdp }).first(where: { $0.hasPrefix("http") }) {
             return cdp

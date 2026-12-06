@@ -18,7 +18,7 @@ private let encoderCallback: VTCompressionOutputCallback = { refcon, _, status, 
     encoder.receive(status: status, flags: flags, sampleBuffer: sampleBuffer)
 }
 
-/// VideoToolbox 硬件 H.264。输出 Annex B，每个关键帧前重贴 SPS/PPS。
+/// VideoToolbox 硬件 H.264.输出 Annex B,每个关键帧前重贴 SPS/PPS
 final class Encoder: @unchecked Sendable {
     private var session: VTCompressionSession?
     private let width: Int
@@ -43,7 +43,7 @@ final class Encoder: @unchecked Sendable {
     private let fps: Int
     private var bitrate: Int
 
-    /// 运行时降/升码率：relay 根据观众端 RTCP 的丢包情况会来调。
+    /// 运行时降/升码率:relay 根据观众端 RTCP 的丢包情况会来调
     func setBitrate(_ bps: Int) {
         let clamped = max(500_000, min(12_000_000, bps))
         lock.lock()
@@ -73,7 +73,7 @@ final class Encoder: @unchecked Sendable {
             compressionSessionOut: &s
         )
         if status != noErr {
-            // 硬件编码不可用时退回系统默认，并在遥测里能看出来。
+            // 硬件编码不可用时退回系统默认,并在遥测里能看出来
             FileHandle.standardError.write(Data("Hardware encoder unavailable (\(status)); falling back to default\n".utf8))
             status = VTCompressionSessionCreate(
                 allocator: kCFAllocatorDefault,
@@ -95,8 +95,8 @@ final class Encoder: @unchecked Sendable {
         set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel)
         set(kVTCompressionPropertyKey_AverageBitRate, bitrate)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, fps)
-        // 周期性关键帧放宽到 5 秒：每次关键帧都是一大坨数据，链路上更容易被打爆。
-        // 远端丢参考帧时浏览器会发 PLI，relay 会转成 force-key。
+        // 周期性关键帧放宽到 5 秒:每次关键帧都是一大坨数据,链路上更容易被打爆
+        // 远端丢参考帧时浏览器会发 PLI,relay 会转成 force-key
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, fps * 5)
     }
 

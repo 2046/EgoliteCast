@@ -5,9 +5,9 @@ public struct WindowQuery {
     public var pid: Int32?
     public var bundleID: String?
     public var title: String?
-    /// 直接指定窗口 id（Space 场景：宿主已经按 bounds 认好了窗口）。
+    /// 直接指定窗口 id(Space 场景:宿主已经按 bounds 认好了窗口)
     public var windowID: Int?
-    /// 只接受在屏窗口；没有就报错，不硬采（宿主 App 用它等窗口回来）。
+    /// 只接受在屏窗口;没有就报错,不硬采(宿主 App 用它等窗口回来)
     public var requireOnScreen = false
 
     public init(pid: Int32? = nil, bundleID: String? = nil, title: String? = nil, windowID: Int? = nil) {
@@ -70,7 +70,7 @@ func pickWindow(_ content: SCShareableContent, _ q: WindowQuery) throws -> SCWin
         return w.frame.width >= 32 && w.frame.height >= 32
     }
 
-    // 优先在屏上的窗口；ego 的其它 Space 在桌面之外，也能照常出帧。同组里再取面积最大的。
+    // 优先在屏上的窗口;ego 的其它 Space 在桌面之外,也能照常出帧.同组里再取面积最大的
     candidates.sort { a, b in
         if a.isOnScreen != b.isOnScreen { return a.isOnScreen }
         return (a.frame.width * a.frame.height) > (b.frame.width * b.frame.height)

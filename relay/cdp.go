@@ -26,7 +26,7 @@ type pageMetrics struct {
 	DPR       float64
 }
 
-// cdpClient 是最小可用的 DevTools 客户端：调用、超时、读循环。
+// cdpClient 是最小可用的 DevTools 客户端:调用,超时,读循环
 type cdpClient struct {
 	conn      *websocket.Conn
 	writeMu   sync.Mutex
@@ -37,7 +37,7 @@ type cdpClient struct {
 }
 
 func dialCDP(base string) (*cdpClient, cdpTarget, error) {
-	// 直接给了 ws:// 就不去读 /json/list：Space 场景下采集连的就是某个 tab 的 ws。
+	// 直接给了 ws:// 就不去读 /json/list:Space 场景下采集连的就是某个 tab 的 ws
 	if strings.HasPrefix(base, "ws://") || strings.HasPrefix(base, "wss://") {
 		c, err := dialWS(base)
 		if err != nil {
@@ -82,7 +82,7 @@ func dialCDP(base string) (*cdpClient, cdpTarget, error) {
 	return c, *picked, nil
 }
 
-// dialWS 直接连一个 CDP WebSocket（页面级或浏览器级都行）。
+// dialWS 直接连一个 CDP WebSocket(页面级或浏览器级都行)
 func dialWS(wsURL string) (*cdpClient, error) {
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
