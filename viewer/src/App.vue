@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import SpaceCard from './components/SpaceCard.vue';
 import SpaceOverlay from './components/SpaceOverlay.vue';
 
@@ -52,10 +52,10 @@ async function openSpace(space) {
     if (!res.ok || !body.id) {
       throw new Error(body.error || 'Cannot start capture (' + res.status + ')');
     }
-    overlay.value = {
+    showOverlay({
       spaceId: body.id,
       title: space.title || space.url || body.id,
-    };
+    });
   } catch (err) {
     errors[space.id] = err.message;
   } finally {
@@ -63,13 +63,50 @@ async function openSpace(space) {
   }
 }
 
+// 卡片缩略图和浮层面板共用这一个过渡名：浏览器把卡片原地放大成面板、关掉时收回卡片。
+const VT_NAME = 'space-media';
+
+function thumbOf(spaceId) {
+  return document.querySelector(`[data-space-id="${CSS.escape(spaceId)}"] .thumb`);
+}
+
+function showOverlay(next) {
+  const thumb = thumbOf(next.spaceId);
+  if (typeof document.startViewTransition !== 'function' || !thumb) {
+    overlay.value = next;
+    return;
+  }
+  // 旧快照：缩略图叫 space-media（面板这时还没挂载）。新快照里同名的是面板（CSS 里写死），
+  // 所以新快照前要把缩略图的名字摘掉，否则同一帧里两处重名。
+  thumb.style.viewTransitionName = VT_NAME;
+  document.startViewTransition(async () => {
+    overlay.value = next;
+    await nextTick();
+    thumb.style.viewTransitionName = '';
+  });
+}
+
 function closeOverlay() {
   const cur = overlay.value;
-  overlay.value = null;
   if (!cur) return;
-  // 卡片状态复位（bfcache 回来时也走这里）
-  for (const id of Object.keys(starting)) starting[id] = false;
-  fetch('/unwatch/' + encodeURIComponent(cur.spaceId), { method: 'POST', keepalive: true }).catch(() => {});
+  const thumb = thumbOf(cur.spaceId);
+  const hide = () => {
+    overlay.value = null;
+    // 卡片状态复位（bfcache 回来时也走这里）
+    for (const id of Object.keys(starting)) starting[id] = false;
+    fetch('/unwatch/' + encodeURIComponent(cur.spaceId), { method: 'POST', keepalive: true }).catch(() => {});
+  };
+  if (typeof document.startViewTransition !== 'function' || !thumb) {
+    hide();
+    return;
+  }
+  // 旧快照：面板叫 space-media（缩略图这时没名字）。新快照前给缩略图补上名字，过渡结束再摘。
+  const vt = document.startViewTransition(async () => {
+    hide();
+    await nextTick();
+    thumb.style.viewTransitionName = VT_NAME;
+  });
+  vt.finished.finally(() => { thumb.style.viewTransitionName = ''; });
 }
 
 /// bfcache 恢复 / 关闭浮层时把卡片状态复位，避免卡住点不动。
@@ -108,6 +145,7 @@ onBeforeUnmount(() => {
           v-for="s in spaces"
           :key="s.id"
           :space="s"
+          :data-space-id="s.id"
           :starting="!!starting[s.id]"
           :error="errors[s.id] || ''"
           @open="openSpace"

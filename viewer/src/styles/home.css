@@ -154,6 +154,8 @@
        这里是拿到元数据之前的初值（1.52 约等于 1168×768） */
     width: min(calc(min(768px, 86vh) * 1.52), 92vw);
     height: min(768px, 86vh);
+    /* 和卡片缩略图同名：grid 点开时缩略图放大成面板，关掉时收回卡片 */
+    view-transition-name: space-media;
     display: flex; flex-direction: column;
     background: #111; border: 1px solid rgba(255,255,255,.1);
     border-radius: 14px; overflow: hidden;
@@ -187,3 +189,30 @@
     pointer-events: none;
   }
   #overlay .status[hidden] { display: none; }
+
+  /* 卡片 ↔ 浮层的打开/关闭：共享元素视图过渡，缩略图翻转放大成面板，关掉时翻转收回。
+     位置和尺寸由 ::view-transition-group 走；old/new 只叠一点绕 Y 轴的翻转和淡出淡入。 */
+  ::view-transition-group(space-media) {
+    animation-duration: 320ms;
+    animation-timing-function: cubic-bezier(.22, .61, .36, 1);
+  }
+  ::view-transition-old(space-media) {
+    animation: vt-flip-out 220ms ease both;
+  }
+  ::view-transition-new(space-media) {
+    animation: vt-flip-in 320ms cubic-bezier(.22, .61, .36, 1) both;
+  }
+  @keyframes vt-flip-out {
+    to { transform: perspective(1400px) rotateY(12deg) scale(.96); opacity: 0; }
+  }
+  @keyframes vt-flip-in {
+    from { transform: perspective(1400px) rotateY(-12deg) scale(.96); opacity: 0; }
+  }
+  /* 页面本体不跟着交叉淡入淡出，只让卡片/面板动 */
+  ::view-transition-old(root),
+  ::view-transition-new(root) { animation: none; }
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(space-media),
+    ::view-transition-old(space-media),
+    ::view-transition-new(space-media) { animation-duration: 1ms; }
+  }

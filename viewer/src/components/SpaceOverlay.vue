@@ -18,11 +18,14 @@ const client = shallowRef(null);
 
 /// 面板跟随视频实际比例：高先吃满 86vh（上限 768），宽度按视频宽高比反推；
 /// 宽度顶到 92vw（上限 1366）时反过来压高度。这样画面 1:1，不留黑边。
+/// 首帧元数据到之前先按采集的默认比例摆好，否则打开后会缩一下。
+const DEFAULT_ASPECT = 1168 / 768;
+
 function fitPanel() {
-  const v = videoEl.value;
   const panel = panelEl.value;
-  if (!v || !panel || !v.videoWidth || !v.videoHeight) return;
-  const aspect = v.videoWidth / v.videoHeight;
+  if (!panel) return;
+  const v = videoEl.value;
+  const aspect = v && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : DEFAULT_ASPECT;
   const maxW = Math.min(window.innerWidth * 0.92, 1366);
   const maxH = Math.min(window.innerHeight * 0.86, 768);
   // 标题栏 + 边框占掉的高度（与面板宽度无关，取一次即可）
@@ -92,8 +95,9 @@ onMounted(() => {
     skipKeys: new Set(['Escape']), // Esc 留给浮层自己关
     panelsSelector: '',
   });
-  // 下一帧再加 show，保证过渡生效
-  requestAnimationFrame(() => { visible.value = true; });
+  // 直接显示：打开动画交给视图过渡（App.vue 里的 startViewTransition），
+  // 不在 rAF 里再翻一次，否则快照截到的是透明面板。
+  visible.value = true;
 });
 
 onBeforeUnmount(() => {
