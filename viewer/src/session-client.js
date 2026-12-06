@@ -259,6 +259,28 @@ export function createSessionClient({
 
   // --- 连接 ---
 
+  let retryTimer = 0;
+  let discTimer = 0;
+
+  /// 断线重连：旧 PeerConnection 已经 failed，不会自己恢复，只能整条重建。
+  function scheduleReconnect() {
+    if (closed || retryTimer) return;
+    retryTimer = setTimeout(async () => {
+      retryTimer = 0;
+      if (closed) return;
+      teardownPeer();
+      const ok = await start().catch(() => null);
+      if (!ok) scheduleReconnect();
+    }, 1500);
+  }
+
+  function teardownPeer() {
+    try { if (dc) dc.close(); } catch (err) {}
+    try { if (pc) pc.close(); } catch (err) {}
+    dc = null;
+    pc = null;
+  }
+
   async function waitIce(conn, timeoutMs = 3000) {
     if (conn.iceGatheringState === 'complete') return;
     await new Promise((resolve) => {
@@ -276,17 +298,19 @@ export function createSessionClient({
       return null;
     }
 
-    pc = new RTCPeerConnection({ iceServers: [] });
-    pc.addTransceiver('video', { direction: 'recvonly' });
+    const conn = new RTCPeerConnection({ iceServers: [] });
+    pc = conn;
+    conn.addTransceiver('video', { direction: 'recvonly' });
 
-    dc = pc.createDataChannel('input', { ordered: true });
-    dc.onopen = () => {
+    const channel = conn.createDataChannel('input', { ordered: true });
+    dc = channel;
+    channel.onopen = () => {
       document.body.classList.add('controlling');
       // 接管后让输入框拿到焦点，键盘和粘贴都落在它身上。
       ime.focus({ preventScroll: true });
     };
-    dc.onclose = () => { document.body.classList.remove('controlling'); };
-    dc.onmessage = (e) => {
+    channel.onclose = () => { document.body.classList.remove('controlling'); };
+    channel.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data);
         if (msg.type === 'stats') {
@@ -303,33 +327,49 @@ export function createSessionClient({
       } catch (err) {}
     };
 
-    pc.ontrack = (event) => {
+    conn.ontrack = (event) => {
       if (closed) return;
       video.srcObject = event.streams[0];
       setStatus('');
     };
-    pc.onconnectionstatechange = () => {
-      setStatus(pc && pc.connectionState === 'connected' ? '' : (pc ? pc.connectionState : ''));
+    // 只显示对用户有意义的状态：短暂抖动先不打扰，超过 2 秒才提示；
+    // failed 就整条重建，别让页面停在一个死连接上。
+    conn.onconnectionstatechange = () => {
+      if (pc !== conn) return;
+      const st = conn.connectionState;
+      if (st === 'connected') {
+        clearTimeout(discTimer);
+        discTimer = 0;
+        setStatus('');
+      } else if (st === 'disconnected') {
+        clearTimeout(discTimer);
+        discTimer = setTimeout(() => {
+          if (pc === conn && conn.connectionState === 'disconnected') setStatus('Reconnecting…');
+        }, 2000);
+      } else if (st === 'failed') {
+        setStatus('Reconnecting…');
+        scheduleReconnect();
+      }
     };
 
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await waitIce(pc);
+    const offer = await conn.createOffer();
+    await conn.setLocalDescription(offer);
+    await waitIce(conn);
 
     const res = await fetch('/offer?session=' + encodeURIComponent(id), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sdp: pc.localDescription.sdp }),
+      body: JSON.stringify({ sdp: conn.localDescription.sdp }),
     });
     if (!res.ok) {
       setStatus('Signaling failed ' + res.status);
       return null;
     }
     const { sdp } = await res.json();
-    await pc.setRemoteDescription({ type: 'answer', sdp });
+    await conn.setRemoteDescription({ type: 'answer', sdp });
 
     video.play().catch(() => setStatus('Click the video to start playback'));
-    return pc;
+    return conn;
   }
 
   video.addEventListener('pointerdown', onPointerDown);
@@ -355,6 +395,10 @@ export function createSessionClient({
     ime.removeEventListener('input', onInput);
     clearTimeout(flashTimer);
     if (wheelTimer) clearTimeout(wheelTimer);
+    clearTimeout(retryTimer);
+    clearTimeout(discTimer);
+    retryTimer = 0;
+    discTimer = 0;
     wheelTimer = 0;
     wheelPending = null;
     try { if (dc) dc.close(); } catch (err) {}

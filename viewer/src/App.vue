@@ -7,29 +7,31 @@ const spaces = ref([]);
 const starting = reactive({});     // spaceId -> true
 const errors = reactive({});       // spaceId -> message
 const overlay = ref(null);         // { spaceId, title }
-const emptyText = ref('Loading…');
+const ready = ref(false);          // 收到过一条 SSE 消息
+const emptyText = ref('');
 
 let events = null;
 
 const READY_TEXT = 'No spaces yet. Open a window in ego lite and this page will list it.';
 
-/// SSE：relay 每 3 秒轮询截图，只有内容真的变了才推一条 preview 事件。
+/// SSE：relay 在卡片目录变化时推一条 spaces 事件；首帧是 hello。
 function connectEvents() {
   events = new EventSource('/events');
   events.onmessage = (ev) => {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
-    if (msg.type === 'hello') {
+    if (msg.type === 'hello' || msg.type === 'spaces') {
       spaces.value = msg.spaces || [];
       emptyText.value = READY_TEXT;
-    } else if (msg.type === 'spaces') {
-      spaces.value = msg.spaces || [];
-      emptyText.value = READY_TEXT;
+      ready.value = true;
     }
   };
   events.onerror = () => {
     // EventSource 会自己重连；只有还没拿到数据时才提示
-    if (spaces.value.length === 0) emptyText.value = 'Cannot reach relay';
+    if (spaces.value.length === 0) {
+      emptyText.value = 'Cannot reach relay';
+      ready.value = true;
+    }
   };
 }
 
@@ -101,7 +103,10 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <p class="empty" v-show="spaces.length === 0">{{ emptyText }}</p>
+      <p class="empty" v-if="ready && spaces.length === 0">{{ emptyText }}</p>
+      <div class="loading" v-if="!ready">
+        <span class="spinner" role="status" aria-label="Loading"></span>
+      </div>
     </div>
   </div>
 

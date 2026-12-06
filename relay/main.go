@@ -334,6 +334,15 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 		s.viewers[v] = struct{}{}
 		s.mu.Unlock()
 
+		// 采集可能已经被停掉（关过页面、刷新超过宽限期）：有观众就把它重新拉起来。
+		if !s.capture.Load() && strings.HasPrefix(s.id, "space") {
+			go func() {
+				if _, _, err := startWatch(reg, relaySocketPath, s.id); err != nil {
+					log.Printf("[%s] 观众到来，重新起采集失败: %v", s.id, err)
+				}
+			}()
+		}
+
 		var dropOnce sync.Once
 		drop := func() {
 			dropOnce.Do(func() {
@@ -342,11 +351,21 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 				remaining := len(s.viewers)
 				s.mu.Unlock()
 				pc.Close()
-				// 观众全走了：顺带把这一路的采集停掉，别空转（App 端会按 unwatch.json 处理）。
+				// 观众全走了：稍等几秒再停采集。刷新页面时旧连接先断、新连接马上到，
+				// 立刻停会让新页面一直没有画面。
 				if remaining == 0 && strings.HasPrefix(s.id, "space") {
-					if err := writeUnwatchRequest(relaySocketPath, s.id); err != nil {
-						log.Printf("[%s] 写 unwatch 失败: %v", s.id, err)
-					}
+					go func() {
+						time.Sleep(5 * time.Second)
+						s.mu.Lock()
+						n := len(s.viewers)
+						s.mu.Unlock()
+						if n > 0 {
+							return
+						}
+						if err := writeUnwatchRequest(relaySocketPath, s.id); err != nil {
+							log.Printf("[%s] 写 unwatch 失败: %v", s.id, err)
+						}
+					}()
 				}
 			})
 		}
@@ -370,8 +389,8 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 				drop()
 			case webrtc.PeerConnectionStateDisconnected:
 				// ICE 抖动（丢包、网络切换）很常见，通常会自己恢复。
-				// 给 5 秒恢复窗口，别一断就把整路采集停掉。
-				time.AfterFunc(5*time.Second, func() {
+				// 给 10 秒恢复窗口，别一断就把整路采集停掉。
+				time.AfterFunc(10*time.Second, func() {
 					st := pc.ConnectionState()
 					if st == webrtc.PeerConnectionStateDisconnected || st == webrtc.PeerConnectionStateFailed {
 						drop()

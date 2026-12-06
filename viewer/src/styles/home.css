@@ -88,9 +88,21 @@
     border-top-color: #3b82f6;
     animation: thumb-spin .8s linear infinite;
   }
+  /* 首次拿到卡片目录之前：只给一个转圈，不显示文字 */
+  .loading {
+    display: grid; place-items: center;
+    padding: 72px 0;
+  }
+  .loading .spinner {
+    width: 22px; height: 22px; border-radius: 50%;
+    border: 2px solid rgba(15, 23, 42, .16);
+    border-top-color: #3b82f6;
+    animation: thumb-spin .8s linear infinite;
+  }
   @keyframes thumb-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
-    .thumb .ph .spinner { animation-duration: 2.4s; }
+    .thumb .ph .spinner,
+    .loading .spinner { animation-duration: 2.4s; }
   }
   /* display:grid 会盖掉 [hidden] 的默认样式，这里显式处理 */
   .thumb .ph[hidden] { display: none; }
