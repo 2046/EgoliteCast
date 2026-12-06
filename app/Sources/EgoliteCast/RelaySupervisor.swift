@@ -19,9 +19,9 @@ final class RelaySupervisor {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let base = res ?? fallback
-        binary = env["APPCAST_RELAY"].map { URL(fileURLWithPath: $0) }
+        binary = env["EGOLITECAST_RELAY"].map { URL(fileURLWithPath: $0) }
             ?? base.appendingPathComponent("egolite-relay")
-        viewerDir = env["APPCAST_VIEWER"].map { URL(fileURLWithPath: $0) }
+        viewerDir = env["EGOLITECAST_VIEWER"].map { URL(fileURLWithPath: $0) }
             ?? base.appendingPathComponent("viewer")
     }
 
