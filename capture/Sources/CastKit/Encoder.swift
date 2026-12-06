@@ -41,7 +41,20 @@ final class Encoder: @unchecked Sendable {
     }
 
     private let fps: Int
-    private let bitrate: Int
+    private var bitrate: Int
+
+    /// 运行时降/升码率：relay 根据观众端 RTCP 的丢包情况会来调。
+    func setBitrate(_ bps: Int) {
+        let clamped = max(500_000, min(12_000_000, bps))
+        lock.lock()
+        let changed = clamped != bitrate
+        bitrate = clamped
+        let s = session
+        lock.unlock()
+        guard changed, let s else { return }
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate,
+                             value: clamped as CFTypeRef)
+    }
 
     func start() throws {
         var s: VTCompressionSession?
@@ -82,7 +95,9 @@ final class Encoder: @unchecked Sendable {
         set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel)
         set(kVTCompressionPropertyKey_AverageBitRate, bitrate)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, fps)
-        set(kVTCompressionPropertyKey_MaxKeyFrameInterval, fps * 2)
+        // 周期性关键帧放宽到 5 秒：每次关键帧都是一大坨数据，链路上更容易被打爆。
+        // 远端丢参考帧时浏览器会发 PLI，relay 会转成 force-key。
+        set(kVTCompressionPropertyKey_MaxKeyFrameInterval, fps * 5)
     }
 
     private func set(_ key: CFString, _ value: Any) {

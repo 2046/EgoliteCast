@@ -62,6 +62,7 @@ final class SocketSink: FrameSink {
     private let lock = NSLock()
     private var seq: Int64 = 0
     private var forceKeyPending = false
+    private var bitratePending: Int?
     private var broken = false
     /// relay 重启或断开时回调，让上层重建整条采集。
     var onBroken: (() -> Void)?
@@ -134,6 +135,15 @@ final class SocketSink: FrameSink {
         return pending
     }
 
+    /// relay 下发的目标码率；没有新值就返回 nil。
+    func takeBitrate() -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        let pending = bitratePending
+        bitratePending = nil
+        return pending
+    }
+
     private func readControlLoop() {
         var head = [UInt8](repeating: 0, count: 8)
         while true {
@@ -153,10 +163,27 @@ final class SocketSink: FrameSink {
             guard readOK else { return }
 
             let header = String(bytes: raw[0..<headLen], encoding: .utf8) ?? ""
-            if header.contains("force-key") {
+            let obj = header.data(using: .utf8).flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+            switch obj?["kind"] as? String {
+            case "force-key":
                 lock.lock()
                 forceKeyPending = true
                 lock.unlock()
+            case "set-bitrate":
+                if let bps = obj?["bps"] as? Int {
+                    lock.lock()
+                    bitratePending = bps
+                    lock.unlock()
+                }
+            default:
+                // 兼容旧格式：只看字符串
+                if header.contains("force-key") {
+                    lock.lock()
+                    forceKeyPending = true
+                    lock.unlock()
+                }
             }
         }
     }
@@ -266,13 +293,15 @@ enum SocketError: Error, CustomStringConvertible {
 final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let encoder: Encoder
     private let forceKey: () -> Bool
+    private let bitrate: () -> Int?
     private(set) var framesIn = 0
     private var firstPTS: CMTime?
     var onStreamStop: ((String) -> Void)?
 
-    init(encoder: Encoder, forceKey: @escaping () -> Bool) {
+    init(encoder: Encoder, forceKey: @escaping () -> Bool, bitrate: @escaping () -> Int?) {
         self.encoder = encoder
         self.forceKey = forceKey
+        self.bitrate = bitrate
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
@@ -291,6 +320,7 @@ final class CaptureRunner: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if firstPTS == nil { firstPTS = pts }
         framesIn += 1
+        if let bps = bitrate() { encoder.setBitrate(bps) }
         encoder.encode(pixelBuffer, pts: pts, forceKey: framesIn == 1 || forceKey())
     }
 

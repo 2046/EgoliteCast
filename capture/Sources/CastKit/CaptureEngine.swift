@@ -152,7 +152,8 @@ public final class CaptureEngine {
         try encoder.start()
         self.encoder = encoder
 
-        let runner = CaptureRunner(encoder: encoder, forceKey: { sink.takeForceKey() })
+        let runner = CaptureRunner(encoder: encoder, forceKey: { sink.takeForceKey() },
+                                   bitrate: { (sink as? SocketSink)?.takeBitrate() })
         runner.onStreamStop = { [weak self] msg in self?.onStreamStop?(msg) }
         self.runner = runner
 
@@ -265,6 +266,7 @@ public final class CaptureEngine {
             "uptime": snapshot.uptime,
             "chromePt": snapshot.chromePt,
             "profile": config.profile,
+            "bitrate": config.bitrate,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload),
            let text = String(data: data, encoding: .utf8) {

@@ -370,13 +370,22 @@ func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 					return
 				}
 				for _, p := range packets {
-					switch p.(type) {
+					switch pkt := p.(type) {
 					case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 						if time.Since(last) >= 500*time.Millisecond {
 							last = time.Now()
 							log.Printf("[%s] 观众请求关键帧", s.id)
 							s.requestKeyframe()
 						}
+					case *rtcp.ReceiverReport:
+						// 取这一批报告里最差的丢包比例，交给会话做码率自适应。
+						var worst float64
+						for _, r := range pkt.Reports {
+							if f := float64(r.FractionLost) / 256.0; f > worst {
+								worst = f
+							}
+						}
+						s.adaptBitrate(worst)
 					}
 				}
 			}
@@ -540,6 +549,8 @@ func handleCapture(conn net.Conn, reg *registry) {
 		s = reg.ensure(hdr.Session, hdr.Account, "")
 	}
 	s.capture.Store(true)
+	// 新采集从这一档的标称码率重新开始；具体值等 stats 到了再落定。
+	s.curBitrate.Store(0)
 	s.captureMu.Lock()
 	s.captureConn = conn
 	s.captureMu.Unlock()

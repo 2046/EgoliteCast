@@ -59,6 +59,11 @@ type session struct {
 	cropTop atomic.Int32
 	metrics atomic.Pointer[pageMetrics]
 
+	// 自适应码率：按观众端 RTCP 报告的丢包调整，下发给采集端。
+	maxBitrate atomic.Int64
+	curBitrate atomic.Int64
+	lastAdapt  atomic.Int64
+
 	// 滚轮泵：data channel 的回调是串行的，每次滚轮都同步等 CDP 往返会把后面的输入堵住。
 	// 这里只把增量累加起来再踢一下泵，泵保证同一时刻只有一个 CDP 调用在途。
 	wheelMu   sync.Mutex
@@ -615,6 +620,7 @@ type captureStats struct {
 	EncodeP50, EncodeP95           float64
 	Uptime                         int
 	Profile                        string
+	Bitrate                        int
 	Updated                        time.Time
 }
 
@@ -633,9 +639,16 @@ func (s *session) applyStats(raw []byte) {
 		EncodeP95 float64 `json:"encodeP95"`
 		Uptime    int     `json:"uptime"`
 		Profile   string  `json:"profile"`
+		Bitrate   int     `json:"bitrate"`
 	}
 	if json.Unmarshal(raw, &st) != nil {
 		return
+	}
+	if st.Bitrate > 0 {
+		s.maxBitrate.Store(int64(st.Bitrate))
+		if s.curBitrate.Load() == 0 {
+			s.curBitrate.Store(int64(st.Bitrate))
+		}
 	}
 	if s.stats.Updated.IsZero() {
 		log.Printf("[%s] 采集统计已就绪: %s — %q %dx%d", s.id, st.App, st.Title, st.Width, st.Height)
@@ -778,19 +791,78 @@ func (s *session) deviceCount() int {
 	return len(s.devices)
 }
 
-// requestKeyframe 让采集端立刻出一个关键帧，新观众不用等 GOP。
-func (s *session) requestKeyframe() {
+// sendControl 往采集端写一条控制帧（force-key / set-bitrate）。
+func (s *session) sendControl(payload map[string]any) {
 	s.captureMu.Lock()
 	defer s.captureMu.Unlock()
 	if s.captureConn == nil {
 		return
 	}
-	header := []byte(`{"v":0,"kind":"force-key"}`)
+	header, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
 	buf := make([]byte, 8+len(header))
 	binary.BigEndian.PutUint32(buf[0:4], uint32(len(header)))
 	binary.BigEndian.PutUint32(buf[4:8], uint32(len(header)))
 	copy(buf[8:], header)
 	if _, err := s.captureConn.Write(buf); err != nil {
-		log.Printf("[%s] 请求关键帧失败: %v", s.id, err)
+		log.Printf("[%s] 写控制帧失败: %v", s.id, err)
+	}
+}
+
+// requestKeyframe 让采集端立刻出一个关键帧，新观众不用等 GOP。
+func (s *session) requestKeyframe() {
+	s.sendControl(map[string]any{"v": 0, "kind": "force-key"})
+}
+
+// adaptBitrate 根据观众端报告的丢包率调整编码码率。
+// lost 是 0–1 的比例；同一会话最多每秒调一次，变化不到 15% 不下发。
+func (s *session) adaptBitrate(lost float64) {
+	max := s.maxBitrate.Load()
+	if max <= 0 {
+		return
+	}
+	now := time.Now().UnixNano()
+	last := s.lastAdapt.Load()
+	if now-last < int64(time.Second) {
+		return
+	}
+	if !s.lastAdapt.CompareAndSwap(last, now) {
+		return
+	}
+	cur := s.curBitrate.Load()
+	if cur <= 0 {
+		cur = max
+	}
+	target := cur
+	switch {
+	case lost >= 0.20:
+		// 链路已经明显撑不住：直接砍半，别一秒 20% 慢慢探。
+		target = cur / 2
+	case lost >= 0.05:
+		target = cur * 7 / 10
+	case lost <= 0.01:
+		target = cur * 11 / 10
+	default:
+		return
+	}
+	if target > max {
+		target = max
+	}
+	if target < 700_000 {
+		target = 700_000
+	}
+	if target == cur {
+		return
+	}
+	diff := target - cur
+	if diff < 0 {
+		diff = -diff
+	}
+	s.curBitrate.Store(target)
+	if float64(diff)/float64(cur) >= 0.15 {
+		log.Printf("[%s] 自适应码率 → %dkbps（丢包 %.1f%%）", s.id, target/1000, lost*100)
+		s.sendControl(map[string]any{"v": 0, "kind": "set-bitrate", "bps": target})
 	}
 }
