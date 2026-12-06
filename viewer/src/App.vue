@@ -104,9 +104,6 @@ onBeforeUnmount(() => {
       </div>
 
       <p class="empty" v-if="ready && spaces.length === 0">{{ emptyText }}</p>
-      <div class="loading" v-if="!ready">
-        <span class="spinner" role="status" aria-label="Loading"></span>
-      </div>
     </div>
   </div>
 

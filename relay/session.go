@@ -320,7 +320,9 @@ type inputEvent struct {
 }
 
 // queueWheel 只记录增量并踢一下泵，不在 data channel 回调里等 CDP 往返。
+// 增量封顶：快速滚动时不在队列里攒出一大段「迟到」的滚动，松手后最多补两屏。
 func (s *session) queueWheel(ev inputEvent) {
+	const maxPending = 2000
 	s.wheelMu.Lock()
 	if s.wheelHas {
 		s.wheelDX += ev.DX
@@ -328,6 +330,8 @@ func (s *session) queueWheel(ev inputEvent) {
 	} else {
 		s.wheelDX, s.wheelDY = ev.DX, ev.DY
 	}
+	s.wheelDX = math.Max(-maxPending, math.Min(maxPending, s.wheelDX))
+	s.wheelDY = math.Max(-maxPending, math.Min(maxPending, s.wheelDY))
 	s.wheelX, s.wheelY = ev.X, ev.Y
 	s.wheelHas = true
 	s.wheelMu.Unlock()
@@ -361,10 +365,15 @@ func (s *session) wheelPump() {
 		if !ok {
 			continue
 		}
+		start := time.Now()
 		c.call("Input.dispatchMouseEvent", map[string]any{
 			"type": "mouseWheel", "x": cx, "y": cy,
 			"deltaX": clampWheel(dx), "deltaY": clampWheel(dy),
 		}, time.Second)
+		// 派发超过 150ms 说明目标页主线程忙，记一条，便于判断卡顿在输入还是视频。
+		if d := time.Since(start); d > 150*time.Millisecond {
+			log.Printf("[%s] 滚轮派发耗时 %dms（dx=%.0f dy=%.0f）", s.id, d.Milliseconds(), dx, dy)
+		}
 	}
 }
 
