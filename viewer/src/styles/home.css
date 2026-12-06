@@ -118,6 +118,27 @@
     font-size: 15px;
   }
 
+  /* 首帧骨架屏：占住卡片的位置和比例，目录到达时原地替换，页面不跳 */
+  .skeleton { cursor: default; pointer-events: none; }
+  .skeleton .thumb { position: relative; background: #e6eaf0; }
+  .skeleton .thumb::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(100deg,
+      rgba(255, 255, 255, 0) 20%,
+      rgba(255, 255, 255, .55) 50%,
+      rgba(255, 255, 255, 0) 80%);
+    transform: translateX(-100%);
+    animation: sk-shimmer 1.4s ease-in-out infinite;
+  }
+  .skeleton .sk-line {
+    height: 14px; width: 46%; margin: 0 auto;
+    border-radius: 7px; background: #e2e7ee;
+  }
+  @keyframes sk-shimmer { to { transform: translateX(100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton .thumb::after { animation: none; opacity: 0; }
+  }
+
   /* 全屏浮层：半透明黑底 + 居中面板，里面直接放 video（不再用 iframe） */
   #overlay {
     position: fixed; inset: 0; z-index: 50;

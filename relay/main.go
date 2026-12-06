@@ -287,6 +287,34 @@ func handleHealth(reg *registry) http.HandlerFunc {
 	}
 }
 
+// handleLog 接收观众端（可能在别的机器上）的诊断日志，写进 relay 同一份日志。
+// 限制体积和速率，避免被刷爆。
+func handleLog() http.HandlerFunc {
+	var mu sync.Mutex
+	var window time.Time
+	var count int
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 2048))
+		mu.Lock()
+		now := time.Now()
+		if now.Sub(window) > time.Second {
+			window = now
+			count = 0
+		}
+		count++
+		allowed := count <= 80
+		mu.Unlock()
+		if allowed && len(body) > 0 {
+			log.Printf("[%s][viewer] %s", r.URL.Query().Get("session"), strings.TrimSpace(string(body)))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 func handleOffer(reg *registry, a *auth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -601,6 +629,7 @@ func main() {
 	mux.HandleFunc("/watch/", handleWatch(reg, authn, *socketPath))
 	mux.HandleFunc("/unwatch/", handleUnwatch(*socketPath))
 	mux.HandleFunc("/health", handleHealth(reg))
+	mux.HandleFunc("/log", handleLog())
 	mux.HandleFunc("/offer", handleOffer(reg, authn))
 	// Vite 打包出来的静态资源（js/css/字体）：只服务 dist 根下的文件。
 	// http.Dir 会做路径清洗，/assets/../../etc/passwd 这类会落到 404，不会穿越出 webDir。

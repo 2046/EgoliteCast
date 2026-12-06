@@ -61,6 +61,24 @@ export function createSessionClient({
   let awaitingCopy = false;
   let closed = false;
 
+  // --- 诊断日志 ---
+  // 观众端在别的机器上，console 看不到；关键事件 POST 回 relay，写进同一份日志。
+  // 每秒最多 40 行，避免刷爆日志；超出直接丢。
+  let logWindowAt = 0;
+  let logWindowCount = 0;
+  function emitLog(msg) {
+    if (!id) return;
+    const now = Date.now();
+    if (now - logWindowAt > 1000) { logWindowAt = now; logWindowCount = 0; }
+    if (logWindowCount++ > 40) return;
+    try {
+      const body = now + ' ' + msg;
+      const url = '/log?session=' + encodeURIComponent(id);
+      if (navigator.sendBeacon) navigator.sendBeacon(url, body);
+      else fetch(url, { method: 'POST', body, keepalive: true }).catch(() => {});
+    } catch (err) {}
+  }
+
   function setStatus(text) {
     if (!status) return;
     if (typeof status === 'function') {
@@ -161,6 +179,21 @@ export function createSessionClient({
   // 这里按 ~16ms 合并成一条，累加增量。
   let wheelPending = null;
   let wheelTimer = 0;
+  // 诊断：每 500ms 汇总一次滚轮事件数、累计增量、发送缓冲，看看是不是在客户端排队。
+  let wheelCount = 0;
+  let wheelSumX = 0;
+  let wheelSumY = 0;
+  let wheelLogTimer = 0;
+  function flushWheelLog() {
+    wheelLogTimer = 0;
+    if (!wheelCount) return;
+    const buffered = dc && typeof dc.bufferedAmount === 'number' ? dc.bufferedAmount : -1;
+    emitLog('wheel n=' + wheelCount + ' dx=' + Math.round(wheelSumX) + ' dy=' + Math.round(wheelSumY)
+      + ' buffered=' + buffered + ' state=' + (pc ? pc.connectionState : '-'));
+    wheelCount = 0;
+    wheelSumX = 0;
+    wheelSumY = 0;
+  }
   function flushWheel() {
     wheelTimer = 0;
     const w = wheelPending;
@@ -170,6 +203,10 @@ export function createSessionClient({
   function onWheel(e) {
     if (panelsSelector && e.target instanceof Element && e.target.closest(panelsSelector)) return;
     e.preventDefault();
+    wheelCount++;
+    wheelSumX += e.deltaX;
+    wheelSumY += e.deltaY;
+    if (!wheelLogTimer) wheelLogTimer = setTimeout(flushWheelLog, 500);
     const p = normPointClamped(e.clientX, e.clientY);
     if (wheelPending) {
       wheelPending.x = p.x;
@@ -305,16 +342,21 @@ export function createSessionClient({
     const channel = conn.createDataChannel('input', { ordered: true });
     dc = channel;
     channel.onopen = () => {
+      emitLog('dc open');
       document.body.classList.add('controlling');
       // 接管后让输入框拿到焦点，键盘和粘贴都落在它身上。
       ime.focus({ preventScroll: true });
     };
-    channel.onclose = () => { document.body.classList.remove('controlling'); };
+    channel.onclose = () => {
+      emitLog('dc close');
+      document.body.classList.remove('controlling');
+    };
     channel.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data);
         if (msg.type === 'stats') {
           hostStats = msg;
+          if (msg.ageMs != null && msg.ageMs > 1500) emitLog('host stale ageMs=' + msg.ageMs);
           if (onStats) onStats(msg);
         } else if (msg.type === 'clipboard.text') {
           // 空字符串也要存：那是「远端现在没有选区」，用来清掉旧内容。
@@ -337,6 +379,7 @@ export function createSessionClient({
     conn.onconnectionstatechange = () => {
       if (pc !== conn) return;
       const st = conn.connectionState;
+      emitLog('pc state=' + st);
       if (st === 'connected') {
         clearTimeout(discTimer);
         discTimer = 0;
@@ -372,6 +415,22 @@ export function createSessionClient({
     return conn;
   }
 
+  // 诊断：视频卡顿（waiting/stalled）和恢复（playing）各记一条；每 3 秒记一次播放统计。
+  function onVideoEvent(e) {
+    emitLog('video ' + e.type + ' t=' + (video.currentTime || 0).toFixed(2));
+  }
+  video.addEventListener('waiting', onVideoEvent);
+  video.addEventListener('playing', onVideoEvent);
+  video.addEventListener('stalled', onVideoEvent);
+  const diagTimer = setInterval(() => {
+    if (closed) return;
+    const vf = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : -1;
+    emitLog('stats vf=' + vf + ' t=' + (video.currentTime || 0).toFixed(1)
+      + ' vw=' + (video.videoWidth || 0) + ' paused=' + video.paused
+      + ' state=' + (pc ? pc.connectionState : '-')
+      + ' ageMs=' + (hostStats && hostStats.ageMs != null ? hostStats.ageMs : '-'));
+  }, 3000);
+
   video.addEventListener('pointerdown', onPointerDown);
   video.addEventListener('pointerup', onPointerUp);
   video.addEventListener('pointermove', onPointerMove);
@@ -387,6 +446,11 @@ export function createSessionClient({
     video.removeEventListener('pointerdown', onPointerDown);
     video.removeEventListener('pointerup', onPointerUp);
     video.removeEventListener('pointermove', onPointerMove);
+    video.removeEventListener('waiting', onVideoEvent);
+    video.removeEventListener('playing', onVideoEvent);
+    video.removeEventListener('stalled', onVideoEvent);
+    clearInterval(diagTimer);
+    clearTimeout(wheelLogTimer);
     document.removeEventListener('wheel', onWheel, { passive: false });
     ime.removeEventListener('keydown', onKeyDown);
     ime.removeEventListener('paste', onPaste);

@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="window">
     <div class="content">
-      <div class="grid">
+      <div class="grid" v-if="ready">
         <SpaceCard
           v-for="s in spaces"
           :key="s.id"
@@ -101,6 +101,13 @@ onBeforeUnmount(() => {
           :error="errors[s.id] || ''"
           @open="openSpace"
         />
+      </div>
+      <!-- 首帧骨架屏：和真卡片同样的栅格、同样的缩略图比例，数据到了原地替换 -->
+      <div class="grid" v-else aria-hidden="true">
+        <div class="card skeleton" v-for="n in 3" :key="n">
+          <div class="thumb"></div>
+          <div class="meta"><div class="sk-line"></div></div>
+        </div>
       </div>
 
       <p class="empty" v-if="ready && spaces.length === 0">{{ emptyText }}</p>

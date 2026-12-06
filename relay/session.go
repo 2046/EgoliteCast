@@ -224,7 +224,13 @@ func (s *session) broadcast(hdr frameHeader, payload []byte) {
 		if v.needKey.Load() {
 			continue
 		}
-		if err := v.track.WriteSample(media.Sample{Data: payload, Duration: 33 * time.Millisecond}); err != nil {
+		start := time.Now()
+		err := v.track.WriteSample(media.Sample{Data: payload, Duration: 33 * time.Millisecond})
+		if d := time.Since(start); d > 100*time.Millisecond {
+			// 观众端慢/链路拥塞时，这里会等网络发送；记一条便于对照画面卡顿。
+			log.Printf("[%s] 写观众端耗时 %dms", s.id, d.Milliseconds())
+		}
+		if err != nil {
 			log.Printf("[%s] 写观众端失败: %v", s.id, err)
 		}
 	}
